@@ -287,20 +287,21 @@ async function viewBank(accId) {
   <div class="scroll card" style="padding:0"><table><thead><tr><th>Rekening</th><th class="num">Saldo</th><th>Transaksi terakhir</th></tr></thead><tbody id="bl">
   ${list.map(b => `<tr class="click${b.id === accId ? ' on' : ''}" data-b="${b.id}"><td><b>${esc(b.full_name)}</b>${b.is_active ? '' : ' <span class="pill p-void">nonaktif</span>'}</td><td class="num">${rp(b.saldo)}</td><td>${fdate(b.last_txn)}</td></tr>`).join('')}
   </tbody></table></div><div id="mut"></div>
-  <p class="muted" style="font-size:13px">Saldo = buku besar: saldo awal dari QuickBooks + transaksi di aplikasi ini.</p>`;
+  <p class="muted" style="font-size:13px">Saldo = buku besar. Mutasi bertanda QB adalah riwayat dari QuickBooks (hanya baca); setelahnya transaksi di aplikasi ini.</p>`;
   $('#bl').addEventListener('click', e => { const tr = e.target.closest('[data-b]'); if (tr) location.hash = '#bank-' + tr.dataset.b; });
   if (!accId) return;
   const acc = bal.find(b => b.id === accId);
   $('#mut').innerHTML = `<h2>Mutasi: ${esc(acc?.full_name || '')}</h2>
   <div class="bar"><label>Dari<input id="m1" type="date"></label><label>Sampai<input id="m2" type="date"></label></div>
   <div class="scroll card" style="padding:0"><table><thead><tr><th>Tanggal</th><th>Jenis</th><th>Ref</th><th>Keterangan</th><th>Akun lawan</th><th class="num">Masuk</th><th class="num">Keluar</th><th class="num">Saldo</th></tr></thead><tbody id="mt"></tbody></table></div><p class="muted" id="mc"></p>`;
+  const QBT = { 'Deposit': 'Setoran', 'Check': 'Cek/keluar', 'Bill Pmt -Check': 'Bayar vendor', 'Transfer': 'Transfer' };
   const SRC = { OPENING: 'Saldo awal', PAYMENT_IN: 'Terima bayar', PAYMENT_OUT: 'Bayar vendor', BANK: 'Masuk/keluar lain', TRANSFER: 'Transfer', MANUAL: 'Jurnal' };
   const load = async () => {
-    let q = sb.from('v_bank_mutation').select('*').eq('account_id', accId).order('jdate', { ascending: false }).order('id', { ascending: false }).limit(300);
+    let q = sb.from('v_bank_mutation_full').select('*').eq('account_id', accId).order('jdate', { ascending: false }).order('part', { ascending: false }).order('ord', { ascending: false }).limit(300);
     if ($('#m1').value) q = q.gte('jdate', $('#m1').value);
     if ($('#m2').value) q = q.lte('jdate', $('#m2').value);
     const { data, error } = await q; if (error) return toast(errMsg(error), 1);
-    $('#mt').innerHTML = data.map(r => `<tr><td>${fdate(r.jdate)}</td><td>${esc(SRC[r.source] || r.source)}</td><td>${esc(r.ref_no || '')}</td><td>${esc([r.contact, r.memo].filter(Boolean).join(' · '))}</td><td>${esc(r.source === 'OPENING' ? 'Saldo per 16/12/2026 dari QuickBooks' : (r.lawan || ''))}</td><td class="num">${Number(r.masuk) ? rp(r.masuk) : ''}</td><td class="num">${Number(r.keluar) ? rp(r.keluar) : ''}</td><td class="num">${rp(r.saldo_berjalan)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Belum ada mutasi</td></tr>';
+    $('#mt').innerHTML = data.map(r => `<tr><td>${fdate(r.jdate)}</td><td>${r.source === 'QB' ? esc(QBT[r.txn_type] || r.txn_type || '') + ' <span class="pill p-void">QB</span>' : esc(SRC[r.source] || r.source)}</td><td>${esc(r.ref_no || '')}</td><td>${esc([r.contact, r.memo].filter(Boolean).join(' · '))}</td><td>${esc(r.source === 'OPENING' ? 'Saldo per 16/12/2026 dari QuickBooks' : (r.lawan || ''))}</td><td class="num">${Number(r.masuk) ? rp(r.masuk) : ''}</td><td class="num">${Number(r.keluar) ? rp(r.keluar) : ''}</td><td class="num">${rp(r.saldo_berjalan)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Belum ada mutasi</td></tr>';
     $('#mc').textContent = data.length >= 300 ? 'Menampilkan 300 terbaru — persempit tanggal.' : `${data.length} mutasi`;
   };
   ['m1', 'm2'].forEach(i => $('#' + i).addEventListener('change', load));
