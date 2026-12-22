@@ -98,7 +98,7 @@ async function viewPiutang() {
 // ---------------- daftar invoice ----------------
 async function viewInvoices(customerId) {
   app.innerHTML = `<h1>Invoice penjualan</h1>
-  <div class="bar"><label>Cari (no / customer / PO)<input id="q"></label>
+  <div class="bar"><label>Cari (no / customer / PO)<input id="q" type="search" placeholder="mis. ATS 547 atau 0001"></label>
   <label>Status<select id="st"><option value="open">Belum lunas</option><option value="paid">Lunas</option><option value="void">Batal</option><option value="">Semua</option></select></label>
   <label>Dari tanggal<input id="d1" type="date"></label>
   <button class="pri" onclick="location.hash='#invoice-baru'">+ Invoice baru</button></div>
@@ -116,7 +116,7 @@ async function viewInvoices(customerId) {
     $('#cnt').textContent = data.length >= 300 ? 'Menampilkan 300 terbaru — persempit pencarian.' : `${data.length} invoice` + (customerId ? ' (difilter per customer)' : '');
   };
   ['st', 'd1'].forEach(i => $('#' + i).addEventListener('change', load));
-  $('#q').addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 300); });
+  $('#q').addEventListener('input', () => { if ($('#q').value.trim() && $('#st').value === 'open') $('#st').value = ''; clearTimeout(t); t = setTimeout(load, 300); });
   $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-i]'); if (tr) location.hash = '#inv-' + tr.dataset.i; });
   load();
 }
@@ -400,7 +400,7 @@ async function viewPOs() {
     $('#tb').innerHTML = data.map(r => `<tr class="click" data-i="${r.id}"><td>${esc(r.po_no)}${r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.po_date)}</td><td>${esc(r.vendor)}</td><td class="num">${rp(r.total)}</td><td><span class="pill p-${r.status === 'closed' ? 'paid' : 'open'}">${PST[r.status] || r.status}</span></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Tidak ada PO</td></tr>';
     $('#cnt').textContent = data.length >= 200 ? '200 terbaru ditampilkan' : `${data.length} PO`;
   };
-  let h; $('#q').addEventListener('input', () => { clearTimeout(h); h = setTimeout(load, 300); }); $('#st').addEventListener('change', load);
+  let h; $('#q').addEventListener('input', () => { if ($('#q').value.trim() && ['open', 'act'].includes($('#st').value)) $('#st').value = ''; clearTimeout(h); h = setTimeout(load, 300); }); $('#st').addEventListener('change', load);
   $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-i]'); if (tr) location.hash = '#po-' + tr.dataset.i; });
   load();
 }
@@ -417,7 +417,7 @@ async function viewBills(vendorId) {
     $('#tb').innerHTML = data.map(r => `<tr class="click" data-i="${r.id}"><td>${esc(r.bill_no || '(tanpa no.)')}${r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.bill_date)}</td><td>${fdate(r.due_date)}${r.status === 'open' && r.days_overdue > 0 ? ` <small style="color:var(--bad)">+${r.days_overdue}h</small>` : ''}</td><td>${esc(r.vendor)}</td><td class="num">${rp(r.total)}</td><td class="num">${rp(r.balance)}</td><td><span class="pill p-${r.status}">${PST[r.status] || r.status}</span></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Tidak ada bill</td></tr>';
     $('#cnt').textContent = `${data.length} bill` + (data.length >= 300 ? ' (300 terbaru)' : '');
   };
-  let h; $('#q').addEventListener('input', () => { clearTimeout(h); h = setTimeout(load, 300); }); $('#st').addEventListener('change', load);
+  let h; $('#q').addEventListener('input', () => { if ($('#q').value.trim() && ['open', 'act'].includes($('#st').value)) $('#st').value = ''; clearTimeout(h); h = setTimeout(load, 300); }); $('#st').addEventListener('change', load);
   $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-i]'); if (tr) location.hash = '#bill-' + tr.dataset.i; });
   load();
 }
