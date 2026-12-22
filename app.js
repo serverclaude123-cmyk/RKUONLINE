@@ -300,7 +300,7 @@ async function viewBank(accId) {
     if ($('#m1').value) q = q.gte('jdate', $('#m1').value);
     if ($('#m2').value) q = q.lte('jdate', $('#m2').value);
     const { data, error } = await q; if (error) return toast(errMsg(error), 1);
-    $('#mt').innerHTML = data.map(r => `<tr><td>${fdate(r.jdate)}</td><td>${esc(SRC[r.source] || r.source)}</td><td>${esc(r.ref_no || '')}</td><td>${esc([r.contact, r.memo].filter(Boolean).join(' · '))}</td><td>${esc(r.lawan || '')}</td><td class="num">${Number(r.masuk) ? rp(r.masuk) : ''}</td><td class="num">${Number(r.keluar) ? rp(r.keluar) : ''}</td><td class="num">${rp(r.saldo_berjalan)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Belum ada mutasi</td></tr>';
+    $('#mt').innerHTML = data.map(r => `<tr><td>${fdate(r.jdate)}</td><td>${esc(SRC[r.source] || r.source)}</td><td>${esc(r.ref_no || '')}</td><td>${esc([r.contact, r.memo].filter(Boolean).join(' · '))}</td><td>${esc(r.source === 'OPENING' ? 'Saldo per 16/12/2026 dari QuickBooks' : (r.lawan || ''))}</td><td class="num">${Number(r.masuk) ? rp(r.masuk) : ''}</td><td class="num">${Number(r.keluar) ? rp(r.keluar) : ''}</td><td class="num">${rp(r.saldo_berjalan)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Belum ada mutasi</td></tr>';
     $('#mc').textContent = data.length >= 300 ? 'Menampilkan 300 terbaru — persempit tanggal.' : `${data.length} mutasi`;
   };
   ['m1', 'm2'].forEach(i => $('#' + i).addEventListener('change', load));
