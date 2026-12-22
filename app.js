@@ -122,10 +122,10 @@ async function viewInvoices(customerId) {
 }
 
 // ---------------- invoice baru ----------------
-async function viewNewInvoice() {
+async function viewNewInvoice(editId) {
   if (!['admin', 'sales', 'finance'].includes(me.role)) { app.innerHTML = '<p class="pad">Peran Anda tidak bisa membuat invoice.</p>'; return; }
   const d0 = today();
-  app.innerHTML = `<h1>Invoice baru</h1><form id="f" class="card" autocomplete="off">
+  app.innerHTML = `<h1 id="ttl">Invoice baru</h1><form id="f" class="card" autocomplete="off">
   <div class="grid2">
     <label>Customer<div class="ac"><input id="cust" placeholder="ketik min. 2 huruf" required style="width:100%"></div></label>
     <label>Tanggal invoice<input id="d" type="date" value="${d0}" required></label>
@@ -144,7 +144,7 @@ async function viewNewInvoice() {
   <p class="right"><button class="pri" id="save">Simpan invoice</button></p></form>
   <div id="dlg"></div>`;
   const tb = $('#ln');
-  const addLine = () => {
+  const addLine = (pre) => {
     const tr = document.createElement('tr');
     tr.innerHTML = `<td><div class="ac"><input class="it" placeholder="SKU / nama"></div><small class="muted st"></small></td><td><input class="ds"></td><td><input class="q num" inputmode="decimal" value="1"></td><td><input class="p num" inputmode="numeric" value="0"></td><td class="num am">0</td><td><button type="button" class="danger rm" aria-label="hapus baris">✕</button></td>`;
     tb.appendChild(tr);
@@ -152,6 +152,8 @@ async function viewNewInvoice() {
       $('.ds', tr).value = x.description || x.sku; if (x.sales_price > 0) $('.p', tr).value = rp(x.sales_price);
       $('.st', tr).textContent = x.kind === 'inventory' ? `Stok: ${rp(x.qty_on_hand)}` + (x.qty_on_hand <= 0 ? ' ⚠ stok kosong/minus' : '') : ''; calc();
     });
+    if (pre) { if (pre.item_id) { $('.it', tr).dataset.id = pre.item_id; $('.it', tr).value = pre.sku || ''; }
+      $('.ds', tr).value = pre.description || ''; $('.q', tr).value = String(Number(pre.qty)).replace('.', ','); $('.p', tr).value = rp(pre.price); }
     $('.rm', tr).onclick = () => { tr.remove(); calc(); };
     tr.addEventListener('input', calc);
   };
@@ -160,8 +162,21 @@ async function viewNewInvoice() {
     const disc = num($('#disc').value), base = sub - disc, ppn = $('#ppn').checked ? Math.round(base * 0.11) : 0;
     $('#tot').innerHTML = `<div><span>Subtotal</span><span class="num">${rp(sub)}</span></div><div><span>Diskon</span><span class="num">-${rp(disc)}</span></div><div><span>PPN 11%</span><span class="num">${rp(ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(base + ppn)}</span></div>`;
   };
-  addLine(); calc();
-  $('#add').onclick = addLine; ['ppn', 'disc'].forEach(i => $('#' + i).addEventListener('input', calc));
+  if (editId) {
+    const [{ data: inv, error }, { data: ls }] = await Promise.all([sb.from('sales_invoice').select('*').eq('id', editId).single(),
+      sb.from('sales_invoice_line').select('item_id,description,qty,price,item:item_id(sku)').eq('invoice_id', editId).order('id')]);
+    if (error) return toast(errMsg(error), 1);
+    if (inv.status !== 'open' || Number(inv.paid) !== 0 || inv.qb_txn_id) { app.innerHTML = '<p class="pad">Invoice ini tidak bisa diedit (sudah ada pembayaran, batal, atau dari QuickBooks).</p>'; return; }
+    const c = (await customers()).find(x => x.id === inv.customer_id);
+    $('#ttl').textContent = 'Edit invoice ' + inv.inv_no;
+    $('#cust').value = c ? c.name : ''; $('#cust').dataset.id = inv.customer_id;
+    $('#d').value = inv.inv_date; $('#terms').value = Math.round((new Date(inv.due_date) - new Date(inv.inv_date)) / 864e5);
+    $('#po').value = inv.po_customer || ''; $('#memo').value = (inv.memo || ''); $('#disc').value = rp(inv.discount); $('#ppn').checked = Number(inv.ppn_rate) > 0;
+    (ls || []).forEach(l => addLine({ ...l, sku: l.item?.sku }));
+    $('#save').textContent = 'Simpan perubahan';
+  } else addLine();
+  calc();
+  $('#add').onclick = () => addLine(); ['ppn', 'disc'].forEach(i => $('#' + i).addEventListener('input', calc));
   autocomplete($('#cust'), customers, x => ({ main: x.name, sub: x.address || '', text: x.name + ' ' + (x.company || '') }), x => { if (x.terms_days != null) $('#terms').value = x.terms_days; });
   $('#newc').onclick = () => customerDialog(c => { $('#cust').value = c.name; $('#cust').dataset.id = c.id; });
   $('#f').addEventListener('submit', async e => {
@@ -174,10 +189,10 @@ async function viewNewInvoice() {
     if (lines.some(l => !l.item_id && !l.description)) return toast('Baris jasa harus ada deskripsi', 1);
     $('#save').disabled = true;
     const d = $('#d').value;
-    const { data, error } = await sb.rpc('create_invoice', { p_customer_id: cid, p_inv_date: d, p_due_date: addDays(d, +$('#terms').value || 0), p_lines: lines, p_with_ppn: $('#ppn').checked, p_discount: num($('#disc').value), p_po_customer: $('#po').value.trim() || null, p_memo: $('#memo').value.trim() || null });
+    const { data, error } = await sb.rpc(editId ? 'update_invoice' : 'create_invoice', { ...(editId ? { p_invoice_id: editId } : {}), p_customer_id: cid, p_inv_date: d, p_due_date: addDays(d, +$('#terms').value || 0), p_lines: lines, p_with_ppn: $('#ppn').checked, p_discount: num($('#disc').value), p_po_customer: $('#po').value.trim() || null, p_memo: $('#memo').value.trim() || null });
     $('#save').disabled = false;
     if (error) return toast('Gagal: ' + errMsg(error), 1);
-    cache.items = null; toast('Invoice tersimpan'); location.hash = '#inv-' + data;
+    cache.items = null; toast(editId ? 'Perubahan invoice tersimpan' : 'Invoice tersimpan'); location.hash = '#inv-' + data;
   });
 }
 
@@ -208,6 +223,7 @@ async function viewInvoice(id) {
   app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button>
   ${inv.status === 'open' ? `<button class="pri" onclick="location.hash='#bayar-c${inv.customer_id}'">Terima pembayaran</button>` : ''}
   <button onclick="window.print()">Cetak</button>
+  ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && ['admin','sales','finance'].includes(me.role) ? `<a class="btn" href="#inv-edit-${id}">Edit invoice</a>` : ''}
   ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && ['admin','finance'].includes(me.role) ? '<button class="danger" id="void">Batalkan invoice</button>' : ''}</div>
   <div class="card">
   <div class="print-only"><b style="font-size:18px">${esc(C.company)}</b><br></div>
@@ -654,6 +670,7 @@ async function route() {
     else if ((m = h.match(/^#invoice-c(\d+)$/))) await viewInvoices(+m[1]);
     else if (h === '#invoice-baru') await viewNewInvoice();
     else if ((m = h.match(/^#inv-(\d+)$/))) await viewInvoice(+m[1]);
+    else if ((m = h.match(/^#inv-edit-(\d+)$/))) await viewNewInvoice(+m[1]);
     else if (h === '#bayar') await viewPayment();
     else if ((m = h.match(/^#bayar-c(\d+)$/))) await viewPayment(+m[1]);
     else if (h === '#bank') await viewBank();
