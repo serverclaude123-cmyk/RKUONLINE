@@ -276,6 +276,37 @@ async function viewPayment(customerId) {
   });
 }
 
+// ---------------- bank: saldo & mutasi ----------------
+async function viewBank(accId) {
+  const { data: bal, error } = await sb.from('v_bank_balance').select('*').order('full_name');
+  if (error) return toast(errMsg(error), 1);
+  const list = bal.filter(b => b.is_active || Number(b.saldo) !== 0);
+  const total = list.reduce((s, b) => s + Number(b.saldo), 0);
+  app.innerHTML = `<h1>Rekening bank</h1>
+  <div class="kpis"><div class="card kpi"><div class="l">Total saldo semua rekening</div><div class="v">Rp ${rp(total)}</div></div></div>
+  <div class="scroll card" style="padding:0"><table><thead><tr><th>Rekening</th><th class="num">Saldo</th><th>Transaksi terakhir</th></tr></thead><tbody id="bl">
+  ${list.map(b => `<tr class="click${b.id === accId ? ' on' : ''}" data-b="${b.id}"><td><b>${esc(b.full_name)}</b>${b.is_active ? '' : ' <span class="pill p-void">nonaktif</span>'}</td><td class="num">${rp(b.saldo)}</td><td>${fdate(b.last_txn)}</td></tr>`).join('')}
+  </tbody></table></div><div id="mut"></div>
+  <p class="muted" style="font-size:13px">Saldo = buku besar: saldo awal dari QuickBooks + transaksi di aplikasi ini. Transfer antar bank dan biaya bank menyusul di tahap 3.</p>`;
+  $('#bl').addEventListener('click', e => { const tr = e.target.closest('[data-b]'); if (tr) location.hash = '#bank-' + tr.dataset.b; });
+  if (!accId) return;
+  const acc = bal.find(b => b.id === accId);
+  $('#mut').innerHTML = `<h2>Mutasi: ${esc(acc?.full_name || '')}</h2>
+  <div class="bar"><label>Dari<input id="m1" type="date"></label><label>Sampai<input id="m2" type="date"></label></div>
+  <div class="scroll card" style="padding:0"><table><thead><tr><th>Tanggal</th><th>Jenis</th><th>Ref</th><th>Keterangan</th><th class="num">Masuk</th><th class="num">Keluar</th><th class="num">Saldo</th></tr></thead><tbody id="mt"></tbody></table></div><p class="muted" id="mc"></p>`;
+  const SRC = { OPENING: 'Saldo awal', PAYMENT_IN: 'Terima bayar', PAYMENT_OUT: 'Bayar vendor', BANK: 'Bank', MANUAL: 'Jurnal' };
+  const load = async () => {
+    let q = sb.from('v_bank_mutation').select('*').eq('account_id', accId).order('jdate', { ascending: false }).order('id', { ascending: false }).limit(300);
+    if ($('#m1').value) q = q.gte('jdate', $('#m1').value);
+    if ($('#m2').value) q = q.lte('jdate', $('#m2').value);
+    const { data, error } = await q; if (error) return toast(errMsg(error), 1);
+    $('#mt').innerHTML = data.map(r => `<tr><td>${fdate(r.jdate)}</td><td>${esc(SRC[r.source] || r.source)}</td><td>${esc(r.ref_no || '')}</td><td>${esc([r.contact, r.memo].filter(Boolean).join(' · '))}</td><td class="num">${Number(r.masuk) ? rp(r.masuk) : ''}</td><td class="num">${Number(r.keluar) ? rp(r.keluar) : ''}</td><td class="num">${rp(r.saldo_berjalan)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Belum ada mutasi</td></tr>';
+    $('#mc').textContent = data.length >= 300 ? 'Menampilkan 300 terbaru — persempit tanggal.' : `${data.length} mutasi`;
+  };
+  ['m1', 'm2'].forEach(i => $('#' + i).addEventListener('change', load));
+  load(); $('#mut').scrollIntoView({ behavior: 'smooth' });
+}
+
 // ---------------- router ----------------
 async function route() {
   if (!me) return;
@@ -291,6 +322,8 @@ async function route() {
     else if ((m = h.match(/^#inv-(\d+)$/))) await viewInvoice(+m[1]);
     else if (h === '#bayar') await viewPayment();
     else if ((m = h.match(/^#bayar-c(\d+)$/))) await viewPayment(+m[1]);
+    else if (h === '#bank') await viewBank();
+    else if ((m = h.match(/^#bank-(\d+)$/))) await viewBank(+m[1]);
     else if (h === '#password') await changePassword();
     else await viewPiutang();
   } catch (e) { toast(errMsg(e), 1); app.innerHTML = `<p class="pad">Terjadi kesalahan: ${esc(errMsg(e))}</p>`; }

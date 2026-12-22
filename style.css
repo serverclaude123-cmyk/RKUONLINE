@@ -38,3 +38,4 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--pri2)}
 @media(max-width:600px){h1{font-size:22px}.who{width:100%;margin:0}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 nav[hidden]{display:none}
+tr.on td{background:var(--pri2)}
