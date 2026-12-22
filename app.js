@@ -99,25 +99,25 @@ async function viewPiutang() {
 async function viewInvoices(customerId) {
   app.innerHTML = `<h1>Invoice penjualan</h1>
   <div class="bar"><label>Cari (no / customer / PO)<input id="q" type="search" placeholder="mis. ATS 547 atau 0001"></label>
-  <label>Status<select id="st"><option value="open">Belum lunas</option><option value="paid">Lunas</option><option value="void">Batal</option><option value="">Semua</option></select></label>
+  <label>Status<select id="st"><option value="open">Belum lunas</option><option value="paid">Lunas</option><option value="void">Batal</option><option value="">Semua (+ arsip QB)</option></select></label>
   <label>Dari tanggal<input id="d1" type="date"></label>
   <button class="pri" onclick="location.hash='#invoice-baru'">+ Invoice baru</button></div>
   <div class="scroll card" style="padding:0"><table><thead><tr><th>No. invoice</th><th>Tanggal</th><th>Customer</th><th>Jatuh tempo</th><th class="num">Total</th><th class="num">Sisa</th><th>Status</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
   let t;
   const load = async () => {
-    let q = sb.from('v_invoice_list').select('*').order('inv_date', { ascending: false }).order('id', { ascending: false }).limit(300);
+    let q = sb.from('v_invoice_all').select('*').order('inv_date', { ascending: false }).order('inv_no', { ascending: false }).limit(300);
     if ($('#st').value) q = q.eq('status', $('#st').value);
     if ($('#d1').value) q = q.gte('inv_date', $('#d1').value);
     if (customerId) q = q.eq('customer_id', customerId);
     const s = $('#q').value.trim(); if (s) q = q.or(`inv_no.ilike.%${s.replace(/[,()%]/g, '')}%,customer.ilike.%${s.replace(/[,()%]/g, '')}%,po_customer.ilike.%${s.replace(/[,()%]/g, '')}%`);
     const { data, error } = await q; if (error) return toast(errMsg(error), 1);
     $('#tb').innerHTML = data.map(r => { const late = r.status === 'open' && r.days_overdue > 0;
-      return `<tr class="click" data-i="${r.id}"><td><b>${esc(r.inv_no)}</b>${r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.inv_date)}</td><td>${esc(r.customer)}</td><td>${fdate(r.due_date)}${late ? ` <span class="pill p-late">+${r.days_overdue} hr</span>` : ''}</td><td class="num">${rp(r.total)}</td><td class="num">${rp(r.balance)}</td><td><span class="pill p-${r.status}">${{open:'Belum lunas',paid:'Lunas',void:'Batal'}[r.status] || r.status}</span></td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">Tidak ada invoice</td></tr>';
+      return `<tr class="click" data-k="${r.archive ? 'q' + esc(r.key.slice(1)) : r.id}"><td><b>${esc(r.inv_no || '(tanpa no.)')}</b>${r.archive ? ' <span class="pill p-void">arsip QB</span>' : r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.inv_date)}</td><td>${esc(r.customer)}</td><td>${fdate(r.due_date)}${late ? ` <span class="pill p-late">+${r.days_overdue} hr</span>` : ''}</td><td class="num">${rp(r.total)}</td><td class="num">${rp(r.balance)}</td><td><span class="pill p-${r.status}">${{open:'Belum lunas',paid:'Lunas',void:'Batal'}[r.status] || r.status}</span></td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">Tidak ada invoice</td></tr>';
     $('#cnt').textContent = data.length >= 300 ? 'Menampilkan 300 terbaru — persempit pencarian.' : `${data.length} invoice` + (customerId ? ' (difilter per customer)' : '');
   };
   ['st', 'd1'].forEach(i => $('#' + i).addEventListener('change', load));
   $('#q').addEventListener('input', () => { if ($('#q').value.trim() && $('#st').value === 'open') $('#st').value = ''; clearTimeout(t); t = setTimeout(load, 300); });
-  $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-i]'); if (tr) location.hash = '#inv-' + tr.dataset.i; });
+  $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-k]'); if (tr) location.hash = tr.dataset.k[0] === 'q' ? '#qb-' + tr.dataset.k.slice(1) : '#inv-' + tr.dataset.k; });
   load();
 }
 
@@ -390,18 +390,18 @@ async function viewUtang() {
 const PST = { open: 'Terbuka', partial: 'Diterima sebagian', closed: 'Selesai', paid: 'Lunas', void: 'Batal' };
 async function viewPOs() {
   app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Purchase order</h1>${isBuy() ? '<a class="btn pri" href="#po-baru">+ PO baru</a>' : ''}</div>
-  <div class="bar"><input id="q" placeholder="No. PO / vendor" style="flex:1"><select id="st"><option value="act">Belum selesai</option><option value="">Semua</option><option value="closed">Selesai</option></select></div>
+  <div class="bar"><input id="q" placeholder="No. PO / vendor" style="flex:1"><select id="st"><option value="act">Belum selesai</option><option value="">Semua (+ arsip QB)</option><option value="closed">Selesai</option></select></div>
   <div class="scroll card" style="padding:0"><table><thead><tr><th>No. PO</th><th>Tanggal</th><th>Vendor</th><th class="num">Total</th><th>Status</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
   const load = async () => {
-    let q = sb.from('v_po_list').select('*').order('po_date', { ascending: false }).order('id', { ascending: false }).limit(200);
+    let q = sb.from('v_po_all').select('*').order('po_date', { ascending: false }).order('po_no', { ascending: false }).limit(200);
     const st = $('#st').value; if (st === 'act') q = q.in('status', ['open', 'partial']); else if (st) q = q.eq('status', st);
     const t = $('#q').value.trim(); if (t) q = q.or(`po_no.ilike.%${t.replace(/[,()]/g, ' ')}%,vendor.ilike.%${t.replace(/[,()]/g, ' ')}%`);
     const { data, error } = await q; if (error) return toast(errMsg(error), 1);
-    $('#tb').innerHTML = data.map(r => `<tr class="click" data-i="${r.id}"><td>${esc(r.po_no)}${r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.po_date)}</td><td>${esc(r.vendor)}</td><td class="num">${rp(r.total)}</td><td><span class="pill p-${r.status === 'closed' ? 'paid' : 'open'}">${PST[r.status] || r.status}</span></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Tidak ada PO</td></tr>';
+    $('#tb').innerHTML = data.map(r => `<tr class="click" data-i="${r.archive ? 'q' + esc(r.key.slice(1)) : r.id}"><td>${esc(r.po_no || '(tanpa no.)')}${r.archive ? ' <span class="pill p-void">arsip QB</span>' : r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.po_date)}</td><td>${esc(r.vendor)}</td><td class="num">${rp(r.total)}</td><td><span class="pill p-${r.status === 'closed' ? 'paid' : 'open'}">${PST[r.status] || r.status}</span></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Tidak ada PO</td></tr>';
     $('#cnt').textContent = data.length >= 200 ? '200 terbaru ditampilkan' : `${data.length} PO`;
   };
   let h; $('#q').addEventListener('input', () => { if ($('#q').value.trim() && ['open', 'act'].includes($('#st').value)) $('#st').value = ''; clearTimeout(h); h = setTimeout(load, 300); }); $('#st').addEventListener('change', load);
-  $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-i]'); if (tr) location.hash = '#po-' + tr.dataset.i; });
+  $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-i]'); if (tr) location.hash = tr.dataset.i[0] === 'q' ? '#qb-' + tr.dataset.i.slice(1) : '#po-' + tr.dataset.i; });
   load();
 }
 async function viewBills(vendorId) {
@@ -619,6 +619,28 @@ async function viewPayVendor(vendorId) {
   });
 }
 
+// ---------- arsip dokumen QuickBooks (hanya baca) ----------
+async function viewQbDoc(txnId) {
+  const [{ data: d, error }, { data: lines }] = await Promise.all([
+    sb.from('qb_doc').select('*').eq('txn_id', txnId).single(),
+    sb.from('qb_doc_line').select('*').eq('txn_id', txnId).order('line_no')]);
+  if (error) return toast(errMsg(error), 1);
+  const inv = d.kind === 'invoice';
+  const st = inv ? { paid: 'Lunas', open: 'Belum lunas' } : { closed: 'Selesai', open: 'Terbuka' };
+  app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button><button onclick="window.print()">Cetak</button></div>
+  <div class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
+    <div><h1 style="margin:0">${inv ? 'INVOICE' : 'PURCHASE ORDER'}</h1><div style="font-size:18px;font-weight:600">${esc(d.doc_no || '(tanpa no.)')}</div>
+    <span class="pill p-${d.status === 'open' ? 'open' : 'paid'}">${st[d.status] || d.status}</span> <span class="pill p-void">arsip QuickBooks</span></div>
+    <div><div class="muted">${inv ? 'Customer' : 'Vendor'}</div><b>${esc(d.contact_name || '')}</b></div>
+    <div><div>Tanggal: <b>${fdate(d.doc_date)}</b></div>${d.due_date ? `<div>${inv ? 'Jatuh tempo' : 'Dikirim'}: <b>${fdate(d.due_date)}</b></div>` : ''}${d.ref2 ? `<div>PO: <b>${esc(d.ref2)}</b></div>` : ''}</div></div>
+  <div class="scroll" style="margin-top:16px"><table><thead><tr><th>#</th><th>Item</th><th>Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody>
+  ${(lines || []).map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.sku || '')}</td><td>${esc(l.descr || l.sku || '')}</td><td class="num">${l.qty != null ? Number(l.qty).toLocaleString('id-ID') : ''}</td><td class="num">${l.rate != null ? rp(l.rate) : ''}</td><td class="num">${rp(l.amount)}</td></tr>`).join('')}
+  </tbody></table></div>
+  <div class="tot" style="margin-top:12px"><div class="g"><span>Total</span><span class="num">Rp ${rp(d.total)}</span></div>${inv && Number(d.balance) ? `<div><b>Sisa</b><b class="num">Rp ${rp(d.balance)}</b></div>` : ''}</div>
+  ${d.memo ? `<p class="muted">Catatan: ${esc(d.memo)}</p>` : ''}
+  <p class="muted no-print" style="font-size:13px">Dokumen lama dari QuickBooks, hanya untuk dilihat. Tidak memengaruhi saldo piutang, hutang, atau stok di sistem baru.</p></div>`;
+}
+
 // ---------------- router ----------------
 async function route() {
   if (!me) return;
@@ -648,6 +670,7 @@ async function route() {
     else if ((m = h.match(/^#bill-(\d+)$/))) await viewBill(+m[1]);
     else if (h === '#bayar-vendor') await viewPayVendor();
     else if ((m = h.match(/^#bayar-vendor-v(\d+)$/))) await viewPayVendor(+m[1]);
+    else if ((m = h.match(/^#qb-(.+)$/))) await viewQbDoc(decodeURIComponent(m[1]));
     else if (h === '#password') await changePassword();
     else await viewPiutang();
   } catch (e) { toast(errMsg(e), 1); app.innerHTML = `<p class="pad">Terjadi kesalahan: ${esc(errMsg(e))}</p>`; }
