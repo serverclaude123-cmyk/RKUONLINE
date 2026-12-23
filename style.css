@@ -39,8 +39,9 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--pri2)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 nav[hidden]{display:none}
 tr.on td{background:var(--pri2)}
-a.btn{display:inline-flex;align-items:center;font-weight:600;padding:10px 16px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);text-decoration:none;min-height:44px;box-sizing:border-box}
+a.btn,label.btn{display:inline-flex;align-items:center;font-weight:600;padding:10px 16px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);text-decoration:none;min-height:44px;box-sizing:border-box}
 a.btn.pri{background:var(--pri);border-color:var(--pri);color:#fff}a.btn.on{background:var(--pri2);color:var(--pri);border-color:var(--pri)}
 .bar{flex-wrap:wrap}
 #dlg:not(:empty){position:fixed;inset:0;background:rgba(0,0,0,.4);display:flex;align-items:flex-start;justify-content:center;overflow:auto;z-index:100;padding:16px}
 #dlg .card{width:100%;max-width:640px;margin-top:40px!important}
+nav a[hidden]{display:none!important}

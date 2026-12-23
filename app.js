@@ -837,7 +837,7 @@ function parseEstimator(XLSX, wb) {
 
 // ---- daftar penawaran ----
 async function viewQuotations() {
-  app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Penawaran</h1><a class="btn" href="#po-cust">PO customer</a>${can('sales', 'finance') ? '<a class="btn pri" href="#penawaran-baru">+ Penawaran baru</a>' : ''}</div>
+  app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Penawaran</h1>${can('sales', 'finance') ? '<a class="btn" href="#po-cust">PO customer</a>' : ''}${can('sales', 'finance', 'penawaran') ? '<a class="btn pri" href="#penawaran-baru">+ Penawaran baru</a>' : ''}</div>
   <div class="bar"><input id="q" type="search" placeholder="No. / customer / proyek / sales" style="flex:1">
   <select id="st"><option value="act">Draft + terkirim</option><option value="">Semua</option><option value="won">Jadi PO</option><option value="lost">Kalah</option></select></div>
   <div class="scroll card" style="padding:0"><table><thead><tr><th>No. penawaran</th><th>Tanggal</th><th>Customer / proyek</th><th>Sales</th><th class="num">Total</th><th class="num">Margin</th><th>Status</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
@@ -858,7 +858,7 @@ async function viewQuotations() {
 
 // ---- form penawaran (baru / edit) ----
 async function viewQuotationForm(editId) {
-  if (!can('sales', 'finance')) return deny('membuat penawaran');
+  if (!can('sales', 'finance', 'penawaran')) return deny('membuat penawaran');
   app.innerHTML = `<h1 id="ttl">Penawaran baru</h1><form id="f" class="card" autocomplete="off">
   <div class="grid2">
     <label>Customer<div class="ac"><input id="cust" placeholder="ketik min. 2 huruf" required style="width:100%"></div></label>
@@ -866,7 +866,7 @@ async function viewQuotationForm(editId) {
     <label>Tanggal<input id="d" type="date" value="${today()}" required></label>
     <label>Berlaku sampai<input id="vu" type="date" value="${addDays(today(), 14)}"></label>
     <label>Nama proyek<input id="proj" list="projlist"><datalist id="projlist"></datalist></label>
-    <label>Sales<input id="sales" list="saleslist" value="${esc(can0('sales') ? (me.full_name || me.username) : '')}"><datalist id="saleslist"></datalist></label>
+    <label>Sales<input id="sales" list="saleslist" value="${esc(can0('sales') || can0('penawaran') ? (me.full_name || me.username) : '')}"><datalist id="saleslist"></datalist></label>
   </div>
   <p style="margin:8px 0" class="bar"><button type="button" id="newc">+ Customer baru</button>
     <label class="btn" style="cursor:pointer">📥 Impor dari Excel estimator<input type="file" id="xl" accept=".xlsx,.xls" hidden></label><span id="xlinfo" class="muted"></span></p>
@@ -970,13 +970,13 @@ async function viewQuotation(id) {
     sb.from('quotation_line').select('*').eq('quotation_id', id).order('line_no')]);
   if (error) return toast(errMsg(error), 1);
   const [{ data: c }, { data: qq }] = await Promise.all([sb.from('contact').select('name,address').eq('id', q.customer_id).single(), sb.from('quotation').select('attn,terms,memo').eq('id', id).single()]);
-  const open = ['draft', 'sent'].includes(q.status), mine = can('sales', 'finance');
+  const open = ['draft', 'sent'].includes(q.status), mine = can('sales', 'finance', 'penawaran'), poOk = can('sales', 'finance');
   const groups = []; (ls || []).forEach(l => { const g = l.section || ''; let x = groups.find(y => y.name === g); if (!x) groups.push(x = { name: g, rows: [] }); x.rows.push(l); });
   let no = 0;
   app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button><button onclick="window.print()">Cetak</button>
     ${open && mine ? `<a class="btn" href="#penawaran-edit-${id}">Edit</a><label class="btn" style="cursor:pointer">📎 Upload penawaran final (PDF)<input type="file" id="qf" accept=".pdf,.xlsx" hidden></label>
-      <a class="btn pri" href="#po-cust-baru-${id}">PO customer masuk</a><button class="danger" id="lost">Tandai kalah</button>` : ''}
-    ${q.po_id ? `<a class="btn pri" href="#po-cust-${q.po_id}">Lihat PO customer</a>` : ''}</div>
+      ${poOk ? `<a class="btn pri" href="#po-cust-baru-${id}">PO customer masuk</a>` : ''}<button class="danger" id="lost">Tandai kalah</button>` : ''}
+    ${q.po_id && poOk ? `<a class="btn pri" href="#po-cust-${q.po_id}">Lihat PO customer</a>` : ''}</div>
   <div class="card no-print" style="margin-bottom:12px"><b>Status:</b> <span class="pill p-${q.status === 'won' ? 'paid' : q.status === 'lost' ? 'void' : 'open'}">${QST[q.status]}</span>
     &nbsp; <b>HPP</b> Rp ${rp(q.cost_total)} · <b>Margin</b> Rp ${rp(q.subtotal - q.discount - q.cost_total)} (${q.margin_pct != null ? fnum(q.margin_pct) : 0}%)
     ${q.source_file ? ` · ${docLink(q.source_file, 'File estimasi (xlsx)')}` : ''}${q.quote_file ? ` · ${docLink(q.quote_file, 'Penawaran final')}` : ''}
@@ -1080,7 +1080,10 @@ async function viewCustomerPOs() {
 // ---------------- router ----------------
 async function route() {
   if (!me) return;
-  const h = location.hash || '#piutang';
+  const quoteOnly = me && me.role === 'penawaran';
+  document.querySelectorAll('#nav a').forEach(a => { a.hidden = quoteOnly && !['#penawaran', '#stok'].includes(a.getAttribute('href')); });
+  let h = location.hash || (quoteOnly ? '#penawaran' : '#piutang');
+  if (quoteOnly && !/^#(penawaran|stok|password)/.test(h)) { h = '#penawaran'; history.replaceState(null, '', h); }
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === h));
   app.innerHTML = '<p class="muted pad">Memuat…</p>';
   try {
