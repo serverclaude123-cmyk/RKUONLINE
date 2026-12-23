@@ -649,10 +649,11 @@ async function viewQbDoc(txnId) {
     sb.from('qb_doc_line').select('*').eq('txn_id', txnId).order('line_no')]);
   if (error) return toast(errMsg(error), 1);
   const inv = d.kind === 'invoice';
-  const st = inv ? { paid: 'Lunas', open: 'Belum lunas' } : { closed: 'Selesai', open: 'Terbuka' };
+  const TITLE = { invoice: 'INVOICE', po: 'PURCHASE ORDER', bill: 'BILL VENDOR', adj: 'PENYESUAIAN STOK' };
+  const st = inv || d.kind === 'bill' ? { paid: 'Lunas', open: 'Belum lunas' } : { closed: 'Selesai', open: 'Terbuka' };
   app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button><button onclick="window.print()">Cetak</button></div>
   <div class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
-    <div><h1 style="margin:0">${inv ? 'INVOICE' : 'PURCHASE ORDER'}</h1><div style="font-size:18px;font-weight:600">${esc(d.doc_no || '(tanpa no.)')}</div>
+    <div><h1 style="margin:0">${TITLE[d.kind] || d.kind}</h1><div style="font-size:18px;font-weight:600">${esc(d.doc_no || '(tanpa no.)')}</div>
     <span class="pill p-${d.status === 'open' ? 'open' : 'paid'}">${st[d.status] || d.status}</span> <span class="pill p-void">arsip QuickBooks</span></div>
     <div><div class="muted">${inv ? 'Customer' : 'Vendor'}</div><b>${esc(d.contact_name || '')}</b></div>
     <div><div>Tanggal: <b>${fdate(d.doc_date)}</b></div>${d.due_date ? `<div>${inv ? 'Jatuh tempo' : 'Dikirim'}: <b>${fdate(d.due_date)}</b></div>` : ''}${d.ref2 ? `<div>PO: <b>${esc(d.ref2)}</b></div>` : ''}</div></div>
@@ -671,6 +672,60 @@ async function projectList() {
   return cache.proj = [...new Set([...(a.data || []), ...(b.data || [])].map(r => r.project_name))].sort((x, y) => x.localeCompare(y));
 }
 async function fillProjects() { const dl = $('#projlist'); if (dl) dl.innerHTML = (await projectList()).map(n => `<option value="${esc(n)}">`).join(''); }
+
+// ---------- stok & kartu stok (trace inventory) ----------
+async function viewStock() {
+  app.innerHTML = `<h1>Stok barang</h1>
+  <div class="bar"><input id="q" type="search" placeholder="Cari SKU / nama barang" style="flex:1">
+  <select id="f"><option value="">Semua item stok</option><option value="pos">Ada stok</option><option value="neg">Stok minus</option><option value="zero">Stok 0</option></select></div>
+  <div class="kpis" id="k"></div>
+  <div class="scroll card" style="padding:0"><table><thead><tr><th>SKU</th><th>Deskripsi</th><th class="num">Qty</th><th class="num">HPP rata2</th><th class="num">Nilai</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
+  let h;
+  const load = async () => {
+    let q = sb.from('v_item_stock').select('id,sku,description,avg_cost,qty_on_hand').eq('kind', 'inventory').eq('is_active', true).order('sku').limit(300);
+    const t = $('#q').value.trim().replace(/[,()%]/g, ' ');
+    if (t) q = q.or(`sku.ilike.%${t}%,description.ilike.%${t}%`);
+    const f = $('#f').value; if (f === 'pos') q = q.gt('qty_on_hand', 0); else if (f === 'neg') q = q.lt('qty_on_hand', 0); else if (f === 'zero') q = q.eq('qty_on_hand', 0);
+    const { data, error } = await q; if (error) return toast(errMsg(error), 1);
+    $('#tb').innerHTML = data.map(r => `<tr class="click" data-i="${r.id}"><td><b>${esc(r.sku)}</b></td><td>${esc(r.description || '')}</td><td class="num"${Number(r.qty_on_hand) < 0 ? ' style="color:var(--bad)"' : ''}>${Number(r.qty_on_hand).toLocaleString('id-ID')}</td><td class="num">${rp(r.avg_cost)}</td><td class="num">${rp(r.qty_on_hand * r.avg_cost)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Tidak ada item</td></tr>';
+    $('#cnt').textContent = data.length >= 300 ? 'Menampilkan 300 item pertama — persempit pencarian.' : `${data.length} item`;
+  };
+  const kpi = async () => {
+    const all = await fetchAll(() => sb.from('v_item_stock').select('qty_on_hand,avg_cost').eq('kind', 'inventory').eq('is_active', true));
+    const val = all.reduce((s, r) => s + (Number(r.qty_on_hand) > 0 ? r.qty_on_hand * r.avg_cost : 0), 0);
+    $('#k').innerHTML = `<div class="card kpi"><div class="l">Nilai stok (qty positif)</div><div class="v">Rp ${rp(val)}</div></div>
+      <div class="card kpi"><div class="l">Item ada stok</div><div class="v">${all.filter(r => r.qty_on_hand > 0).length}</div></div>
+      <div class="card kpi"><div class="l">Item stok minus</div><div class="v" style="color:var(--bad)">${all.filter(r => r.qty_on_hand < 0).length}</div></div>`;
+  };
+  $('#q').addEventListener('input', () => { clearTimeout(h); h = setTimeout(load, 300); }); $('#f').addEventListener('change', load);
+  $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-i]'); if (tr) location.hash = '#stok-' + tr.dataset.i; });
+  load(); kpi();
+}
+async function viewStockCard(id) {
+  const { data: it, error } = await sb.from('v_item_stock').select('*').eq('id', id).single();
+  if (error) return toast(errMsg(error), 1);
+  const SRC = { OPENING: 'Saldo awal (QB)', INVOICE: 'Invoice (keluar)', INVOICE_ADJ: 'Koreksi invoice', BILL: 'Bill vendor (masuk)', ADJUST: 'Penyesuaian', BUILD: 'Rakitan' };
+  const QK = { invoice: 'Invoice', bill: 'Bill', adj: 'Penyesuaian' };
+  app.innerHTML = `<div class="bar"><button onclick="history.back()">← Kembali</button></div>
+  <div class="card"><h1 style="margin:0">${esc(it.sku)}</h1><div class="muted">${esc(it.description || '')}</div>
+  <div class="kpis" style="margin-top:12px"><div class="card kpi"><div class="l">Stok sekarang</div><div class="v"${it.qty_on_hand < 0 ? ' style="color:var(--bad)"' : ''}>${Number(it.qty_on_hand).toLocaleString('id-ID')}</div></div>
+  <div class="card kpi"><div class="l">HPP rata-rata</div><div class="v">Rp ${rp(it.avg_cost)}</div></div>
+  <div class="card kpi"><div class="l">Harga jual</div><div class="v">Rp ${rp(it.sales_price)}</div></div></div></div>
+  <h2>Kartu stok (sistem baru)</h2>
+  <div class="scroll card" style="padding:0"><table><thead><tr><th>Tanggal</th><th>Jenis</th><th>No. dokumen</th><th>Customer / vendor</th><th>Proyek</th><th class="num">Masuk</th><th class="num">Keluar</th><th class="num">Saldo qty</th><th class="num">HPP/unit</th></tr></thead><tbody id="sc"><tr><td colspan="9" class="muted">Memuat…</td></tr></tbody></table></div>
+  <h2>Riwayat QuickBooks (arsip)</h2>
+  <p class="muted" style="margin-top:0">Invoice, bill dan penyesuaian stok di QuickBooks untuk item ini, terbaru di atas. Hanya untuk dilihat.</p>
+  <div class="scroll card" style="padding:0"><table><thead><tr><th>Tanggal</th><th>Jenis</th><th>No.</th><th>Customer / vendor</th><th class="num">Masuk</th><th class="num">Keluar</th><th class="num">Harga</th></tr></thead><tbody id="qh"><tr><td colspan="7" class="muted">Memuat…</td></tr></tbody></table></div><p class="muted" id="qc"></p>`;
+  const [{ data: sc }, { data: qh }] = await Promise.all([
+    sb.from('v_stock_card').select('*').eq('item_id', id).order('move_date', { ascending: false }).order('id', { ascending: false }).limit(500),
+    sb.from('v_item_qb_history').select('*').eq('sku', it.sku).order('doc_date', { ascending: false }).limit(300)]);
+  const link = r => r.source === 'INVOICE' || r.source === 'INVOICE_ADJ' ? `#inv-${r.source_id}` : r.source === 'BILL' ? `#bill-${r.source_id}` : '';
+  $('#sc').innerHTML = (sc || []).map(r => `<tr${link(r) ? ` class="click" onclick="location.hash='${link(r)}'"` : ''}><td>${fdate(r.move_date)}</td><td>${esc(SRC[r.source] || r.source)}</td><td>${esc(r.doc_no || '')}</td><td>${esc(r.contact || '')}</td><td>${esc(r.project_name || '')}</td>
+    <td class="num">${r.qty > 0 ? Number(r.qty).toLocaleString('id-ID') : ''}</td><td class="num">${r.qty < 0 ? Number(-r.qty).toLocaleString('id-ID') : ''}</td><td class="num"><b>${Number(r.qty_running).toLocaleString('id-ID')}</b></td><td class="num">${rp(r.unit_cost)}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">Belum ada mutasi</td></tr>';
+  $('#qh').innerHTML = (qh || []).map(r => `<tr class="click" onclick="location.hash='#qb-${esc(r.txn_id)}'"><td>${fdate(r.doc_date)}</td><td>${QK[r.kind] || r.kind}</td><td>${esc(r.doc_no || '')}</td><td>${esc(r.contact_name || '')}</td>
+    <td class="num">${r.qty > 0 ? Number(r.qty).toLocaleString('id-ID') : ''}</td><td class="num">${r.qty < 0 ? Number(-r.qty).toLocaleString('id-ID') : ''}</td><td class="num">${r.rate != null ? rp(r.rate) : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Tidak ada riwayat di arsip QuickBooks</td></tr>';
+  $('#qc').textContent = (qh || []).length >= 300 ? '300 transaksi terbaru ditampilkan.' : '';
+}
 
 // ---------------- router ----------------
 async function route() {
@@ -692,6 +747,8 @@ async function route() {
     else if ((m = h.match(/^#bank-(\d+)$/))) await viewBank(+m[1]);
     else if ((m = h.match(/^#bank-(masuk|keluar|transfer)(?:-(\d+))?$/))) await viewBankEntry({ masuk: 'receive', keluar: 'spend', transfer: 'transfer' }[m[1]], m[2] ? +m[2] : null);
     else if (h === '#utang') await viewUtang();
+    else if (h === '#stok') await viewStock();
+    else if ((m = h.match(/^#stok-(\d+)$/))) await viewStockCard(+m[1]);
     else if (h === '#po') await viewPOs();
     else if (h === '#po-baru') await viewNewPO();
     else if ((m = h.match(/^#po-(\d+)$/))) await viewPO(+m[1]);
