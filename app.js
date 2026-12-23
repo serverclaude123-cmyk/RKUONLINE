@@ -489,9 +489,9 @@ const readLines = tb => [...tb.rows].map(r => ({ item_id: $('.it', r).dataset.id
 const sumLines = tb => [...tb.rows].reduce((s, r) => { const a = Math.round(num($('.q', r).value.replace('.', ',')) * num($('.p', r).value)); $('.am', r).textContent = rp(a); return s + a; }, 0);
 
 // ---------- PO baru ----------
-async function viewNewPO() {
+async function viewNewPO(editId) {
   if (!isBuy()) return deny('membuat PO');
-  app.innerHTML = `<h1>Purchase order baru</h1><form id="f" class="card" autocomplete="off"><div class="grid2">
+  app.innerHTML = `<h1 id="ttl">Purchase order baru</h1><form id="f" class="card" autocomplete="off"><div class="grid2">
   <label>Vendor<div class="ac"><input id="ven" placeholder="ketik min. 2 huruf" required style="width:100%"></div></label>
   <label>Tanggal PO<input id="d" type="date" value="${today()}" required></label>
   <label>Perkiraan barang datang<input id="ed" type="date"></label><label>Nama proyek<input id="proj" list="projlist" placeholder="opsional"><datalist id="projlist"></datalist></label>
@@ -504,20 +504,33 @@ async function viewNewPO() {
   const tb = $('#ln');
   const calc = () => { const s = sumLines(tb), p = $('#ppn').checked ? Math.round(s * 0.11) : 0;
     $('#tot').innerHTML = `<div><span>Subtotal</span><span class="num">${rp(s)}</span></div><div><span>PPN 11%</span><span class="num">${rp(p)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(s + p)}</span></div>`; };
-  const add = purchaseLines(tb, calc); add(); calc();
+  const add = purchaseLines(tb, calc);
+  if (editId) {
+    const [{ data: po, error }, { data: pl }] = await Promise.all([sb.from('v_po_list').select('*').eq('id', editId).single(),
+      sb.from('purchase_order_line').select('id,item_id,description,qty,qty_received,price,item:item_id(sku)').eq('po_id', editId).order('id')]);
+    if (error) return toast(errMsg(error), 1);
+    if (!['open', 'partial'].includes(po.status) || po.from_qb) { app.innerHTML = '<p class="pad">PO ini sudah selesai / dari QuickBooks dan tidak bisa diedit.</p>'; return; }
+    $('#ttl').textContent = 'Edit PO ' + po.po_no; $('#ven').value = po.vendor; $('#ven').dataset.id = po.vendor_id;
+    $('#d').value = po.po_date; $('#ed').value = po.expected_date || ''; $('#proj').value = po.project_name || ''; $('#memo').value = po.memo || ''; $('#ppn').checked = po.with_ppn;
+    (pl || []).forEach(l => add({ po_line_id: l.id, item_id: l.item_id, sku: l.item?.sku, description: l.description, qty: l.qty, price: l.price,
+      note: Number(l.qty_received) > 0 ? `Sudah diterima ${fnum(l.qty_received)} — qty tidak boleh lebih kecil, baris tidak bisa dihapus` : '' }));
+    if (po.status === 'partial') $('#ttl').insertAdjacentHTML('afterend', '<p class="muted" style="margin-top:-4px">Sebagian barang sudah diterima. Baris yang sudah diterima tidak bisa dihapus dan qty-nya tidak boleh di bawah qty diterima.</p>');
+    $('#save').textContent = 'Simpan perubahan';
+  } else add();
+  calc();
   $('#add').onclick = () => add(); $('#ppn').addEventListener('input', calc); fillProjects();
   autocomplete($('#ven'), vendors, x => ({ main: x.name, sub: x.address || '', text: x.name }), () => {});
   $('#newv').onclick = () => vendorDialog(v => { $('#ven').value = v.name; $('#ven').dataset.id = v.id; });
   $('#f').addEventListener('submit', async e => {
     e.preventDefault(); const vid = +$('#ven').dataset.id; if (!vid) return toast('Pilih vendor dari daftar', 1);
-    const lines = readLines(tb).map(({ po_line_id, ...l }) => l);
+    const lines = readLines(tb).map(({ po_line_id, ...l }) => (editId && po_line_id ? { id: po_line_id, ...l } : l));
     if (!lines.length) return toast('Isi minimal satu baris', 1);
     if (lines.some(l => !(l.qty > 0))) return toast('Qty harus lebih dari 0', 1);
     $('#save').disabled = true;
-    const { data, error } = await sb.rpc('create_po', { p_vendor_id: vid, p_po_date: $('#d').value, p_lines: lines, p_with_ppn: $('#ppn').checked, p_expected_date: $('#ed').value || null, p_memo: $('#memo').value.trim() || null, p_project: $('#proj').value.trim() || null });
+    const { data, error } = await sb.rpc(editId ? 'update_po' : 'create_po', { ...(editId ? { p_po_id: editId } : {}), p_vendor_id: vid, p_po_date: $('#d').value, p_lines: lines, p_with_ppn: $('#ppn').checked, p_expected_date: $('#ed').value || null, p_memo: $('#memo').value.trim() || null, p_project: $('#proj').value.trim() || null });
     $('#save').disabled = false;
     if (error) return toast('Gagal: ' + errMsg(error), 1);
-    cache.proj = null; toast('PO tersimpan'); location.hash = '#po-' + data;
+    cache.proj = null; toast(editId ? 'Perubahan PO tersimpan' : 'PO tersimpan'); location.hash = '#po-' + data;
   });
 }
 
@@ -533,6 +546,7 @@ async function viewPO(id) {
   const act = ['open', 'partial'].includes(po.status);
   app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button>
   ${act && isBuy() ? `<a class="btn pri" href="#bill-baru-po${id}">Barang datang / catat bill</a>` : ''}<button onclick="window.print()">Cetak</button>
+  ${act && isBuy() && !po.from_qb ? `<a class="btn" href="#po-edit-${id}">Edit PO</a>` : ''}
   ${act && isBuy() ? '<button id="close">Tutup PO</button>' : ''}</div>
   <div class="card"><div class="print-only"><b style="font-size:18px">${esc(C.company)}</b></div>
   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
@@ -1184,6 +1198,7 @@ async function route() {
     else if ((m = h.match(/^#stok-(\d+)$/))) await viewStockCard(+m[1]);
     else if (h === '#po') await viewPOs();
     else if (h === '#po-baru') await viewNewPO();
+    else if ((m = h.match(/^#po-edit-(\d+)$/))) await viewNewPO(+m[1]);
     else if ((m = h.match(/^#po-(\d+)$/))) await viewPO(+m[1]);
     else if (h === '#bill') await viewBills();
     else if ((m = h.match(/^#bill-v(\d+)$/))) await viewBills(+m[1]);
