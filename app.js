@@ -467,7 +467,7 @@ async function viewNewPO() {
   app.innerHTML = `<h1>Purchase order baru</h1><form id="f" class="card" autocomplete="off"><div class="grid2">
   <label>Vendor<div class="ac"><input id="ven" placeholder="ketik min. 2 huruf" required style="width:100%"></div></label>
   <label>Tanggal PO<input id="d" type="date" value="${today()}" required></label>
-  <label>Perkiraan barang datang<input id="ed" type="date"></label><label>Nama proyek<input id="proj" list="projlist" placeholder="kosongkan kalau untuk stok"><datalist id="projlist"></datalist></label>
+  <label>Perkiraan barang datang<input id="ed" type="date"></label><label>Nama proyek<input id="proj" list="projlist" placeholder="opsional"><datalist id="projlist"></datalist></label>
   <label style="grid-column:1/-1">Catatan<input id="memo"></label></div>
   <p style="margin:8px 0"><button type="button" id="newv">+ Vendor baru</button></p>
   <h2>Barang</h2><div class="scroll"><table class="lines"><thead><tr><th style="min-width:260px">Item</th><th style="min-width:200px">Deskripsi</th><th class="num">Qty</th><th class="num">Harga beli (Rp)</th><th class="num">Jumlah</th><th></th></tr></thead><tbody id="ln"></tbody></table></div>
