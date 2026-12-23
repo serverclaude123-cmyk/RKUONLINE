@@ -202,7 +202,7 @@ function customerDialog(done) {
   <label>Nama *<input id="cn" required></label><label>NPWP<input id="cnp"></label><label>Telepon<input id="cph"></label><label>Email<input id="cem" type="email"></label>
   <label>Termin (hari)<input id="ct" type="number" min="0" value="30"></label><label style="grid-column:1/-1">Alamat<textarea id="cad" rows="2"></textarea></label>
   <p><button class="pri">Simpan customer</button> <button type="button" id="cx">Batal</button></p></form></div>`;
-  $('#cx').onclick = () => dlg.innerHTML = '';
+  $('#cx').onclick = () => dlg.innerHTML = ''; dlg.querySelector('input')?.focus();
   $('#cf').addEventListener('submit', async e => {
     e.preventDefault(); e.stopPropagation();
     const name = $('#cn').value.trim();
@@ -342,7 +342,7 @@ function vendorDialog(done) {
   <label>Nama *<input id="vn" required></label><label>NPWP<input id="vnp"></label><label>Telepon<input id="vph"></label><label>Email<input id="vem" type="email"></label>
   <label>Termin (hari)<input id="vt" type="number" min="0" value="30"></label><label style="grid-column:1/-1">Alamat<textarea id="vad" rows="2"></textarea></label>
   <p><button class="pri">Simpan vendor</button> <button type="button" id="vx">Batal</button></p></form></div>`;
-  $('#vx').onclick = () => dlg.innerHTML = '';
+  $('#vx').onclick = () => dlg.innerHTML = ''; $('#vn').focus();
   $('#vf2').addEventListener('submit', async e => {
     e.preventDefault(); e.stopPropagation(); const name = $('#vn').value.trim();
     const { data, error } = await sb.rpc('upsert_vendor', { p_id: null, p_name: name, p_npwp: $('#vnp').value.trim() || null, p_address: $('#vad').value.trim() || null, p_phone: $('#vph').value.trim() || null, p_email: $('#vem').value.trim() || null, p_terms_days: +$('#vt').value || 0 });
