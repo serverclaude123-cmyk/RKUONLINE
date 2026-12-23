@@ -168,7 +168,10 @@ async function viewNewInvoice(editId) {
     const [{ data: inv, error }, { data: ls }] = await Promise.all([sb.from('sales_invoice').select('*').eq('id', editId).single(),
       sb.from('sales_invoice_line').select('item_id,description,qty,price,item:item_id(sku)').eq('invoice_id', editId).order('id')]);
     if (error) return toast(errMsg(error), 1);
-    if (inv.status !== 'open' || Number(inv.paid) !== 0 || inv.qb_txn_id) { app.innerHTML = '<p class="pad">Invoice ini tidak bisa diedit (sudah ada pembayaran, batal, atau dari QuickBooks).</p>'; return; }
+    if (inv.status !== 'open') { app.innerHTML = '<p class="pad">Hanya invoice yang belum lunas yang bisa diedit.</p>'; return; }
+    const note = [inv.qb_txn_id ? 'Invoice pindahan QuickBooks: perubahan dicatat sebagai jurnal koreksi selisihnya (penjualan, PPN, piutang, stok).' : '',
+      Number(inv.paid) > 0 ? `Sudah dibayar Rp ${rp(inv.paid)} — total baru tidak boleh lebih kecil dari itu.` : ''].filter(Boolean).join(' ');
+    if (note) $('#ttl').insertAdjacentHTML('afterend', `<p class="muted" style="margin-top:-4px">${esc(note)}</p>`);
     const c = (await customers()).find(x => x.id === inv.customer_id);
     $('#ttl').textContent = 'Edit invoice ' + inv.inv_no;
     $('#cust').value = c ? c.name : ''; $('#cust').dataset.id = inv.customer_id;
@@ -225,7 +228,7 @@ async function viewInvoice(id) {
   app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button>
   ${inv.status === 'open' ? `<button class="pri" onclick="location.hash='#bayar-c${inv.customer_id}'">Terima pembayaran</button>` : ''}
   <button onclick="window.print()">Cetak</button>
-  ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && can('sales', 'finance') ? `<a class="btn" href="#inv-edit-${id}">Edit invoice</a>` : ''}
+  ${inv.status === 'open' && can('sales', 'finance') ? `<a class="btn" href="#inv-edit-${id}">Edit invoice</a>` : ''}
   ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && can('finance') ? '<button class="danger" id="void">Batalkan invoice</button>' : ''}</div>
   <div class="card">
   <div class="print-only"><b style="font-size:18px">${esc(C.company)}</b><br></div>
@@ -332,6 +335,7 @@ async function payBanks() { return cache.pbanks ??= (await sb.from('account').se
 async function postAccounts() { return cache.acc ??= (await sb.from('account').select('id,full_name,type').eq('is_active', true).not('type', 'in', '(Bank,AccountsReceivable,AccountsPayable,NonPosting)').order('type').order('full_name')).data || []; }
 const ACC_T = { Income: 'Pendapatan', OtherIncome: 'Pendapatan lain', Expense: 'Biaya', OtherExpense: 'Biaya lain', CostOfGoodsSold: 'HPP', Equity: 'Modal', OtherCurrentLiability: 'Hutang lancar', LongTermLiability: 'Hutang jangka panjang', CreditCard: 'Kartu kredit', OtherCurrentAsset: 'Aset lancar', FixedAsset: 'Aset tetap', OtherAsset: 'Aset lain', FixedAssets: 'Aset tetap' };
 const isFin = () => can('finance');
+const isPay = () => can('finance', 'payables');
 const isBuy = () => can('finance', 'purchasing');
 const deny = t => { app.innerHTML = `<p class="pad">Peran Anda (${esc(me.role)}) tidak bisa ${t}.</p>`; };
 function accSelect(list, order) {
@@ -391,7 +395,7 @@ async function viewUtang() {
   const { data, error } = await sb.from('v_ap_aging').select('*').order('saldo_hutang', { ascending: false });
   if (error) return toast(errMsg(error), 1);
   const s = k => data.reduce((t, r) => t + Number(r[k]), 0);
-  app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Hutang ke vendor</h1>${isFin() ? '<a class="btn pri" href="#bayar-vendor">Bayar vendor</a>' : ''}${isBuy() ? '<a class="btn" href="#bill-baru">+ Bill vendor</a>' : ''}</div>
+  app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Hutang ke vendor</h1>${isPay() ? '<a class="btn pri" href="#bayar-vendor">Bayar vendor</a>' : ''}${isBuy() ? '<a class="btn" href="#bill-baru">+ Bill vendor</a>' : ''}</div>
   <div class="kpis"><div class="card kpi"><div class="l">Total hutang</div><div class="v">Rp ${rp(s('saldo_hutang'))}</div></div>
   <div class="card kpi"><div class="l">Belum jatuh tempo</div><div class="v">Rp ${rp(s('belum_jatuh_tempo'))}</div></div>
   <div class="card kpi"><div class="l">Lewat 1–30 hari</div><div class="v">Rp ${rp(s('d1_30'))}</div></div>
@@ -423,7 +427,7 @@ async function viewPOs() {
   load();
 }
 async function viewBills(vendorId) {
-  app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Bill vendor</h1>${isBuy() ? '<a class="btn pri" href="#bill-baru">+ Bill vendor</a>' : ''}${isFin() ? `<a class="btn" href="#bayar-vendor${vendorId ? '-v' + vendorId : ''}">Bayar vendor</a>` : ''}</div>
+  app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Bill vendor</h1>${isBuy() ? '<a class="btn pri" href="#bill-baru">+ Bill vendor</a>' : ''}${isPay() ? `<a class="btn" href="#bayar-vendor${vendorId ? '-v' + vendorId : ''}">Bayar vendor</a>` : ''}</div>
   <div class="bar"><input id="q" placeholder="No. bill / vendor" style="flex:1"><select id="st"><option value="open">Belum lunas</option><option value="">Semua</option><option value="paid">Lunas</option></select></div>
   <div class="scroll card" style="padding:0"><table><thead><tr><th>No. bill</th><th>Tanggal</th><th>Jatuh tempo</th><th>Vendor</th><th class="num">Total</th><th class="num">Sisa</th><th>Status</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
   const load = async () => {
@@ -585,7 +589,7 @@ async function viewBill(id) {
     sb.from('purchase_bill_line').select('description,qty,price,amount,item:item_id(sku),acc:account_id(full_name)').eq('bill_id', id).order('id'),
     sb.from('payment_apply').select('amount,payment:payment_id(pay_date,ref_no,bank:bank_acc_id(full_name))').eq('bill_id', id)]);
   if (error) return toast(errMsg(error), 1);
-  app.innerHTML = `<div class="bar"><button onclick="history.back()">← Kembali</button>${b.status === 'open' && isFin() ? `<a class="btn pri" href="#bayar-vendor-v${b.vendor_id}">Bayar bill ini</a>` : ''}</div>
+  app.innerHTML = `<div class="bar"><button onclick="history.back()">← Kembali</button>${b.status === 'open' && isPay() ? `<a class="btn pri" href="#bayar-vendor-v${b.vendor_id}">Bayar bill ini</a>` : ''}</div>
   <div class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
   <div><h1 style="margin:0">Bill vendor</h1><div style="font-size:18px;font-weight:600">${esc(b.bill_no || '(tanpa no.)')}</div><span class="pill p-${b.status}">${PST[b.status]}</span>${b.from_qb ? ' <span class="pill p-void">dari QuickBooks</span>' : ''}</div>
   <div><div class="muted">Vendor</div><b>${esc(b.vendor)}</b>${b.po_no ? `<div>PO: <a href="#po-${b.po_id}">${esc(b.po_no)}</a></div>` : ''}</div>
@@ -600,7 +604,7 @@ async function viewBill(id) {
 
 // ---------- bayar vendor ----------
 async function viewPayVendor(vendorId) {
-  if (!isFin()) return deny('membayar vendor');
+  if (!isPay()) return deny('membayar vendor');
   const bk = await payBanks();
   app.innerHTML = `<h1>Bayar vendor</h1><form id="f" class="card" autocomplete="off"><div class="grid2">
   <label>Vendor<div class="ac"><input id="ven" placeholder="ketik min. 2 huruf" required style="width:100%"></div></label>
