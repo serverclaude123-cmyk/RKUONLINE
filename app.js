@@ -12,6 +12,7 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 const addDays = (s, n) => { const [y,m,d] = s.split('-').map(Number); const t = new Date(y, m-1, d+n); return `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`; };
 const fdate = s => { if (!s) return ''; const [y,m,d] = s.split('-'); return `${d}/${m}/${y}`; };
 let me = null, cache = {};
+const can = (...r) => !!me && (me.role === 'admin' || r.includes(me.role) || (me.extra_roles || []).some(x => r.includes(x)));
 
 function toast(msg, err) { const t = $('#toast'); t.textContent = msg; t.className = err ? 'err' : ''; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', err ? 7000 : 3500); }
 function errMsg(e) { return (e && (e.message || e.error_description)) || String(e); }
@@ -123,7 +124,7 @@ async function viewInvoices(customerId) {
 
 // ---------------- invoice baru ----------------
 async function viewNewInvoice(editId) {
-  if (!['admin', 'sales', 'finance'].includes(me.role)) { app.innerHTML = '<p class="pad">Peran Anda tidak bisa membuat invoice.</p>'; return; }
+  if (!can('sales', 'finance')) { app.innerHTML = '<p class="pad">Peran Anda tidak bisa membuat invoice.</p>'; return; }
   const d0 = today();
   app.innerHTML = `<h1 id="ttl">Invoice baru</h1><form id="f" class="card" autocomplete="off">
   <div class="grid2">
@@ -224,8 +225,8 @@ async function viewInvoice(id) {
   app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button>
   ${inv.status === 'open' ? `<button class="pri" onclick="location.hash='#bayar-c${inv.customer_id}'">Terima pembayaran</button>` : ''}
   <button onclick="window.print()">Cetak</button>
-  ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && ['admin','sales','finance'].includes(me.role) ? `<a class="btn" href="#inv-edit-${id}">Edit invoice</a>` : ''}
-  ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && ['admin','finance'].includes(me.role) ? '<button class="danger" id="void">Batalkan invoice</button>' : ''}</div>
+  ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && can('sales', 'finance') ? `<a class="btn" href="#inv-edit-${id}">Edit invoice</a>` : ''}
+  ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && can('finance') ? '<button class="danger" id="void">Batalkan invoice</button>' : ''}</div>
   <div class="card">
   <div class="print-only"><b style="font-size:18px">${esc(C.company)}</b><br></div>
   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
@@ -255,7 +256,7 @@ async function viewInvoice(id) {
 
 // ---------------- terima pembayaran ----------------
 async function viewPayment(customerId) {
-  if (!['admin', 'sales', 'finance'].includes(me.role)) { app.innerHTML = '<p class="pad">Peran Anda tidak bisa mencatat pembayaran.</p>'; return; }
+  if (!can('sales', 'finance')) { app.innerHTML = '<p class="pad">Peran Anda tidak bisa mencatat pembayaran.</p>'; return; }
   const bk = await banks();
   app.innerHTML = `<h1>Terima pembayaran</h1><form id="f" class="card" autocomplete="off"><div class="grid2">
   <label>Customer<div class="ac"><input id="cust" placeholder="ketik min. 2 huruf" required style="width:100%"></div></label>
@@ -330,8 +331,8 @@ async function vendors() { return cache.vend ??= await fetchAll(() => sb.from('c
 async function payBanks() { return cache.pbanks ??= (await sb.from('account').select('id,full_name,type').in('type', ['Bank', 'CreditCard']).eq('is_active', true).order('full_name')).data || []; }
 async function postAccounts() { return cache.acc ??= (await sb.from('account').select('id,full_name,type').eq('is_active', true).not('type', 'in', '(Bank,AccountsReceivable,AccountsPayable,NonPosting)').order('type').order('full_name')).data || []; }
 const ACC_T = { Income: 'Pendapatan', OtherIncome: 'Pendapatan lain', Expense: 'Biaya', OtherExpense: 'Biaya lain', CostOfGoodsSold: 'HPP', Equity: 'Modal', OtherCurrentLiability: 'Hutang lancar', LongTermLiability: 'Hutang jangka panjang', CreditCard: 'Kartu kredit', OtherCurrentAsset: 'Aset lancar', FixedAsset: 'Aset tetap', OtherAsset: 'Aset lain', FixedAssets: 'Aset tetap' };
-const isFin = () => ['admin', 'finance'].includes(me.role);
-const isBuy = () => ['admin', 'finance', 'purchasing'].includes(me.role);
+const isFin = () => can('finance');
+const isBuy = () => can('finance', 'purchasing');
 const deny = t => { app.innerHTML = `<p class="pad">Peran Anda (${esc(me.role)}) tidak bisa ${t}.</p>`; };
 function accSelect(list, order) {
   const g = {}; list.forEach(a => (g[a.type] ??= []).push(a));
@@ -705,10 +706,10 @@ async function route() {
 async function boot() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) { me = null; return viewLogin(); }
-  const { data } = await sb.from('app_user').select('username,full_name,role').eq('auth_id', session.user.id).maybeSingle();
+  const { data } = await sb.from('app_user').select('username,full_name,role,extra_roles').eq('auth_id', session.user.id).maybeSingle();
   if (!data) { app.innerHTML = `<div class="login card"><h1>Akses belum aktif</h1><p>Akun ${esc(session.user.email)} belum terdaftar sebagai user pembukuan. Hubungi admin.</p><button id="lo">Keluar</button></div>`; $('#lo').onclick = async () => { await sb.auth.signOut(); boot(); }; return; }
   me = data; $('#nav').hidden = false;
-  $('#who').innerHTML = `${esc(me.full_name || me.username)} · ${esc(me.role)} <a href="#password">ganti password</a> <button id="lo" style="min-height:34px;padding:4px 10px">Keluar</button>`;
+  $('#who').innerHTML = `${esc(me.full_name || me.username)} · ${esc([me.role, ...(me.extra_roles || [])].join(' + '))} <a href="#password">ganti password</a> <button id="lo" style="min-height:34px;padding:4px 10px">Keluar</button>`;
   $('#lo').onclick = async () => { await sb.auth.signOut(); me = null; cache = {}; viewLogin(); };
   route();
 }
