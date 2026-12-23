@@ -129,6 +129,7 @@ async function viewNewInvoice(editId, fromPo) {
   const d0 = today();
   app.innerHTML = `<h1 id="ttl">Invoice baru</h1><form id="f" class="card" autocomplete="off">
   <div class="grid2">
+    <label>No. invoice<input id="invno" placeholder="kosongkan = otomatis INV/RKU/…"><small class="muted" id="lastno"></small></label>
     <label>Customer<div class="ac"><input id="cust" placeholder="ketik min. 2 huruf" required style="width:100%"></div></label>
     <label>Tanggal invoice<input id="d" type="date" value="${d0}" required></label>
     <label>Jatuh tempo (hari)<input id="terms" type="number" min="0" value="30"></label>
@@ -175,7 +176,7 @@ async function viewNewInvoice(editId, fromPo) {
       Number(inv.paid) > 0 ? `Sudah dibayar Rp ${rp(inv.paid)} — total baru tidak boleh lebih kecil dari itu.` : ''].filter(Boolean).join(' ');
     if (note) $('#ttl').insertAdjacentHTML('afterend', `<p class="muted" style="margin-top:-4px">${esc(note)}</p>`);
     const c = (await customers()).find(x => x.id === inv.customer_id);
-    $('#ttl').textContent = 'Edit invoice ' + inv.inv_no;
+    $('#ttl').textContent = 'Edit invoice ' + inv.inv_no; $('#invno').value = inv.inv_no; if (inv.qb_txn_id) $('#invno').disabled = true;
     $('#cust').value = c ? c.name : ''; $('#cust').dataset.id = inv.customer_id;
     $('#d').value = inv.inv_date; $('#terms').value = Math.round((new Date(inv.due_date) - new Date(inv.inv_date)) / 864e5);
     $('#po').value = inv.po_customer || ''; $('#proj').value = inv.project_name || ''; $('#sales').value = inv.sales_name || ''; $('#memo').value = (inv.memo || ''); $('#disc').value = rp(inv.discount); $('#ppn').checked = Number(inv.ppn_rate) > 0;
@@ -197,7 +198,9 @@ async function viewNewInvoice(editId, fromPo) {
     (pl || []).forEach(l => addLine({ ...l, sku: l.item?.sku }));
   } else addLine();
   calc();
-  $('#add').onclick = () => addLine(); fillProjects(); ['ppn', 'disc'].forEach(i => $('#' + i).addEventListener('input', calc));
+  $('#add').onclick = () => addLine(); fillProjects();
+  sb.from('v_invoice_all').select('inv_no').order('inv_date', { ascending: false }).order('inv_no', { ascending: false }).limit(3)
+    .then(({ data }) => { if (data?.length) $('#lastno').textContent = 'Terakhir: ' + data.map(r => r.inv_no).join(', '); }); ['ppn', 'disc'].forEach(i => $('#' + i).addEventListener('input', calc));
   autocomplete($('#cust'), customers, x => ({ main: x.name, sub: x.address || '', text: x.name + ' ' + (x.company || '') }), x => { if (x.terms_days != null) $('#terms').value = x.terms_days; });
   $('#newc').onclick = () => customerDialog(c => { $('#cust').value = c.name; $('#cust').dataset.id = c.id; });
   $('#f').addEventListener('submit', async e => {
@@ -212,7 +215,7 @@ async function viewNewInvoice(editId, fromPo) {
       if (Math.abs(tot - poTotal) > 1) return toast(`Total invoice Rp ${rp(tot)} tidak sama dengan PO Rp ${rp(poTotal)}. Sesuaikan dengan PO, atau perbaiki PO-nya dulu.`, 1); }
     $('#save').disabled = true;
     const d = $('#d').value;
-    const { data, error } = await sb.rpc(editId ? 'update_invoice' : 'create_invoice', { ...(editId ? { p_invoice_id: editId } : {}), p_customer_id: cid, p_inv_date: d, p_due_date: addDays(d, +$('#terms').value || 0), p_lines: lines, p_with_ppn: $('#ppn').checked, p_discount: num($('#disc').value), p_po_customer: $('#po').value.trim() || null, p_memo: $('#memo').value.trim() || null, p_project: $('#proj').value.trim() || null, p_sales: $('#sales').value.trim() || null });
+    const { data, error } = await sb.rpc(editId ? 'update_invoice' : 'create_invoice', { ...(editId ? { p_invoice_id: editId } : {}), p_customer_id: cid, p_inv_date: d, p_due_date: addDays(d, +$('#terms').value || 0), p_lines: lines, p_with_ppn: $('#ppn').checked, p_discount: num($('#disc').value), p_po_customer: $('#po').value.trim() || null, p_memo: $('#memo').value.trim() || null, p_project: $('#proj').value.trim() || null, p_sales: $('#sales').value.trim() || null, p_inv_no: $('#invno').disabled ? null : ($('#invno').value.trim() || null) });
     $('#save').disabled = false;
     if (error) return toast('Gagal: ' + errMsg(error), 1);
     if (fromPo && !editId) { const { error: le } = await sb.rpc('link_invoice_po', { p_invoice_id: data, p_po_id: fromPo }); if (le) toast('Invoice tersimpan, tapi gagal ditautkan ke PO: ' + errMsg(le), 1); }
