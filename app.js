@@ -147,7 +147,7 @@ async function viewNewInvoice(editId, fromPo) {
     <div class="tot" id="tot"></div></div>
   <p class="right"><button class="pri" id="save">Simpan invoice</button></p></form>
   <div id="dlg"></div>`;
-  const tb = $('#ln');
+  const tb = $('#ln'); let poTotal = null;
   const addLine = (pre) => {
     const tr = document.createElement('tr');
     tr.innerHTML = `<td><div class="ac"><input class="it" placeholder="SKU / nama"></div><small class="muted st"></small></td><td><input class="ds"></td><td><input class="q num" inputmode="decimal" value="1"></td><td><input class="p num" inputmode="numeric" value="0"></td><td class="num am">0</td><td><button type="button" class="danger rm" aria-label="hapus baris">✕</button></td>`;
@@ -189,6 +189,7 @@ async function viewNewInvoice(editId, fromPo) {
     if (p.check_status === 'beda') { app.innerHTML = '<p class="pad">PO ini masih ada selisih dengan penawaran dan belum disetujui.</p>'; return; }
     const { data: cp } = await sb.from('customer_po').select('with_ppn,discount').eq('id', fromPo).single();
     const c = (await customers()).find(x => x.id === p.customer_id);
+    poTotal = Number(p.total);
     $('#ttl').textContent = 'Invoice dari PO ' + p.po_no;
     $('#ttl').insertAdjacentHTML('afterend', `<p class="muted" style="margin-top:-4px">Diisi dari PO customer yang sudah dicek (${esc(CST[p.check_status])}). Total PO: Rp ${rp(p.total)}.</p>`);
     $('#cust').value = c ? c.name : p.customer; $('#cust').dataset.id = p.customer_id; $('#po').value = p.po_no; $('#proj').value = p.project_name || ''; $('#sales').value = p.sales_name || '';
@@ -207,6 +208,8 @@ async function viewNewInvoice(editId, fromPo) {
     if (!lines.length) return toast('Isi minimal satu baris', 1);
     if (lines.some(l => !(l.qty > 0))) return toast('Qty harus lebih dari 0', 1);
     if (lines.some(l => !l.item_id && !l.description)) return toast('Baris jasa harus ada deskripsi', 1);
+    if (poTotal != null) { const sub = lines.reduce((t, l) => t + Math.round(l.qty * l.price), 0), base = sub - num($('#disc').value), tot = base + ($('#ppn').checked ? Math.round(base * 0.11) : 0);
+      if (Math.abs(tot - poTotal) > 1) return toast(`Total invoice Rp ${rp(tot)} tidak sama dengan PO Rp ${rp(poTotal)}. Sesuaikan dengan PO, atau perbaiki PO-nya dulu.`, 1); }
     $('#save').disabled = true;
     const d = $('#d').value;
     const { data, error } = await sb.rpc(editId ? 'update_invoice' : 'create_invoice', { ...(editId ? { p_invoice_id: editId } : {}), p_customer_id: cid, p_inv_date: d, p_due_date: addDays(d, +$('#terms').value || 0), p_lines: lines, p_with_ppn: $('#ppn').checked, p_discount: num($('#disc').value), p_po_customer: $('#po').value.trim() || null, p_memo: $('#memo').value.trim() || null, p_project: $('#proj').value.trim() || null, p_sales: $('#sales').value.trim() || null });
