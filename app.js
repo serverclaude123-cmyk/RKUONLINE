@@ -12,6 +12,7 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 const addDays = (s, n) => { const [y,m,d] = s.split('-').map(Number); const t = new Date(y, m-1, d+n); return `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`; };
 const fdate = s => { if (!s) return ''; const [y,m,d] = s.split('-'); return `${d}/${m}/${y}`; };
 let me = null, cache = {};
+const can0 = r => !!me && (me.role === r || (me.extra_roles || []).includes(r));
 const can = (...r) => !!me && (me.role === 'admin' || r.includes(me.role) || (me.extra_roles || []).some(x => r.includes(x)));
 
 function toast(msg, err) { const t = $('#toast'); t.textContent = msg; t.className = err ? 'err' : ''; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', err ? 7000 : 3500); }
@@ -99,7 +100,7 @@ async function viewPiutang() {
 // ---------------- daftar invoice ----------------
 async function viewInvoices(customerId) {
   app.innerHTML = `<h1>Invoice penjualan</h1>
-  <div class="bar"><label>Cari (no / customer / PO / proyek)<input id="q" type="search" placeholder="mis. ATS 547 atau 0001"></label>
+  <div class="bar"><label>Cari (no / customer / PO / proyek / sales)<input id="q" type="search" placeholder="mis. ATS 547 atau 0001"></label>
   <label>Status<select id="st"><option value="open">Belum lunas</option><option value="paid">Lunas</option><option value="void">Batal</option><option value="">Semua (+ arsip QB)</option></select></label>
   <label>Dari tanggal<input id="d1" type="date"></label>
   <button class="pri" onclick="location.hash='#invoice-baru'">+ Invoice baru</button></div>
@@ -110,10 +111,10 @@ async function viewInvoices(customerId) {
     if ($('#st').value) q = q.eq('status', $('#st').value);
     if ($('#d1').value) q = q.gte('inv_date', $('#d1').value);
     if (customerId) q = q.eq('customer_id', customerId);
-    const s = $('#q').value.trim(); if (s) q = q.or(`inv_no.ilike.%${s.replace(/[,()%]/g, '')}%,customer.ilike.%${s.replace(/[,()%]/g, '')}%,po_customer.ilike.%${s.replace(/[,()%]/g, '')}%,project_name.ilike.%${s.replace(/[,()%]/g, '')}%`);
+    const s = $('#q').value.trim(); if (s) q = q.or(`inv_no.ilike.%${s.replace(/[,()%]/g, '')}%,customer.ilike.%${s.replace(/[,()%]/g, '')}%,po_customer.ilike.%${s.replace(/[,()%]/g, '')}%,project_name.ilike.%${s.replace(/[,()%]/g, '')}%,sales_name.ilike.%${s.replace(/[,()%]/g, '')}%`);
     const { data, error } = await q; if (error) return toast(errMsg(error), 1);
     $('#tb').innerHTML = data.map(r => { const late = r.status === 'open' && r.days_overdue > 0;
-      return `<tr class="click" data-k="${r.archive ? 'q' + esc(r.key.slice(1)) : r.id}"><td><b>${esc(r.inv_no || '(tanpa no.)')}</b>${r.archive ? ' <span class="pill p-void">arsip QB</span>' : r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.inv_date)}</td><td>${esc(r.customer)}${r.project_name ? `<br><small class="muted">${esc(r.project_name)}</small>` : ''}</td><td>${fdate(r.due_date)}${late ? ` <span class="pill p-late">+${r.days_overdue} hr</span>` : ''}</td><td class="num">${rp(r.total)}</td><td class="num">${rp(r.balance)}</td><td><span class="pill p-${r.status}">${{open:'Belum lunas',paid:'Lunas',void:'Batal'}[r.status] || r.status}</span></td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">Tidak ada invoice</td></tr>';
+      return `<tr class="click" data-k="${r.archive ? 'q' + esc(r.key.slice(1)) : r.id}"><td><b>${esc(r.inv_no || '(tanpa no.)')}</b>${r.archive ? ' <span class="pill p-void">arsip QB</span>' : r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.inv_date)}</td><td>${esc(r.customer)}${r.project_name || r.sales_name ? `<br><small class="muted">${esc([r.project_name, r.sales_name && 'Sales: ' + r.sales_name].filter(Boolean).join(' · '))}</small>` : ''}</td><td>${fdate(r.due_date)}${late ? ` <span class="pill p-late">+${r.days_overdue} hr</span>` : ''}</td><td class="num">${rp(r.total)}</td><td class="num">${rp(r.balance)}</td><td><span class="pill p-${r.status}">${{open:'Belum lunas',paid:'Lunas',void:'Batal'}[r.status] || r.status}</span></td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">Tidak ada invoice</td></tr>';
     $('#cnt').textContent = data.length >= 300 ? 'Menampilkan 300 terbaru — persempit pencarian.' : `${data.length} invoice` + (customerId ? ' (difilter per customer)' : '');
   };
   ['st', 'd1'].forEach(i => $('#' + i).addEventListener('change', load));
@@ -133,6 +134,7 @@ async function viewNewInvoice(editId) {
     <label>Jatuh tempo (hari)<input id="terms" type="number" min="0" value="30"></label>
     <label>No. PO customer<input id="po"></label>
     <label>Nama proyek<input id="proj" list="projlist" placeholder="mis. Genset RS Medika 500 kVA"><datalist id="projlist"></datalist></label>
+    <label>Sales<input id="sales" list="saleslist" value="${esc(can0('sales') ? (me.full_name || me.username) : '')}"><datalist id="saleslist"></datalist></label>
   </div>
   <p style="margin:8px 0"><button type="button" id="newc">+ Customer baru</button></p>
   <h2>Barang / jasa</h2>
@@ -176,7 +178,7 @@ async function viewNewInvoice(editId) {
     $('#ttl').textContent = 'Edit invoice ' + inv.inv_no;
     $('#cust').value = c ? c.name : ''; $('#cust').dataset.id = inv.customer_id;
     $('#d').value = inv.inv_date; $('#terms').value = Math.round((new Date(inv.due_date) - new Date(inv.inv_date)) / 864e5);
-    $('#po').value = inv.po_customer || ''; $('#proj').value = inv.project_name || ''; $('#memo').value = (inv.memo || ''); $('#disc').value = rp(inv.discount); $('#ppn').checked = Number(inv.ppn_rate) > 0;
+    $('#po').value = inv.po_customer || ''; $('#proj').value = inv.project_name || ''; $('#sales').value = inv.sales_name || ''; $('#memo').value = (inv.memo || ''); $('#disc').value = rp(inv.discount); $('#ppn').checked = Number(inv.ppn_rate) > 0;
     (ls || []).forEach(l => addLine({ ...l, sku: l.item?.sku }));
     $('#save').textContent = 'Simpan perubahan';
   } else addLine();
@@ -194,10 +196,10 @@ async function viewNewInvoice(editId) {
     if (lines.some(l => !l.item_id && !l.description)) return toast('Baris jasa harus ada deskripsi', 1);
     $('#save').disabled = true;
     const d = $('#d').value;
-    const { data, error } = await sb.rpc(editId ? 'update_invoice' : 'create_invoice', { ...(editId ? { p_invoice_id: editId } : {}), p_customer_id: cid, p_inv_date: d, p_due_date: addDays(d, +$('#terms').value || 0), p_lines: lines, p_with_ppn: $('#ppn').checked, p_discount: num($('#disc').value), p_po_customer: $('#po').value.trim() || null, p_memo: $('#memo').value.trim() || null, p_project: $('#proj').value.trim() || null });
+    const { data, error } = await sb.rpc(editId ? 'update_invoice' : 'create_invoice', { ...(editId ? { p_invoice_id: editId } : {}), p_customer_id: cid, p_inv_date: d, p_due_date: addDays(d, +$('#terms').value || 0), p_lines: lines, p_with_ppn: $('#ppn').checked, p_discount: num($('#disc').value), p_po_customer: $('#po').value.trim() || null, p_memo: $('#memo').value.trim() || null, p_project: $('#proj').value.trim() || null, p_sales: $('#sales').value.trim() || null });
     $('#save').disabled = false;
     if (error) return toast('Gagal: ' + errMsg(error), 1);
-    cache.items = null; cache.proj = null; toast(editId ? 'Perubahan invoice tersimpan' : 'Invoice tersimpan'); location.hash = '#inv-' + data;
+    cache.items = null; cache.proj = null; cache.sales = null; toast(editId ? 'Perubahan invoice tersimpan' : 'Invoice tersimpan'); location.hash = '#inv-' + data;
   });
 }
 
@@ -236,7 +238,7 @@ async function viewInvoice(id) {
     <div><h1 style="margin:0">INVOICE</h1><div style="font-size:18px;font-weight:600">${esc(inv.inv_no)}</div>
     <span class="pill p-${inv.status}">${{open:'Belum lunas',paid:'Lunas',void:'Batal'}[inv.status]}</span>${inv.from_qb ? ' <span class="pill p-void">dari QuickBooks</span>' : ''}</div>
     <div><div class="muted">Kepada</div><b>${esc(c?.name)}</b><div style="white-space:pre-line">${esc(c?.address || '')}</div>${c?.npwp ? `<div>NPWP ${esc(c.npwp)}</div>` : ''}</div>
-    <div><div>Tanggal: <b>${fdate(inv.inv_date)}</b></div><div>Jatuh tempo: <b>${fdate(inv.due_date)}</b></div>${inv.po_customer ? `<div>PO: <b>${esc(inv.po_customer)}</b></div>` : ''}${inv.project_name ? `<div>Proyek: <b>${esc(inv.project_name)}</b></div>` : ''}</div>
+    <div><div>Tanggal: <b>${fdate(inv.inv_date)}</b></div><div>Jatuh tempo: <b>${fdate(inv.due_date)}</b></div>${inv.po_customer ? `<div>PO: <b>${esc(inv.po_customer)}</b></div>` : ''}${inv.project_name ? `<div>Proyek: <b>${esc(inv.project_name)}</b></div>` : ''}${inv.sales_name ? `<div>Sales: <b>${esc(inv.sales_name)}</b></div>` : ''}</div>
   </div>
   <div class="scroll" style="margin-top:16px"><table><thead><tr><th>#</th><th>Item</th><th>Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody>
   ${(lines || []).map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.item?.sku || '')}</td><td>${esc(l.description)}</td><td class="num">${Number(l.qty).toLocaleString('id-ID')}</td><td class="num">${rp(l.price)}</td><td class="num">${rp(l.amount)}</td></tr>`).join('')}
@@ -671,7 +673,14 @@ async function projectList() {
     sb.from('purchase_order').select('project_name').not('project_name', 'is', null).limit(2000)]);
   return cache.proj = [...new Set([...(a.data || []), ...(b.data || [])].map(r => r.project_name))].sort((x, y) => x.localeCompare(y));
 }
-async function fillProjects() { const dl = $('#projlist'); if (dl) dl.innerHTML = (await projectList()).map(n => `<option value="${esc(n)}">`).join(''); }
+async function salesList() {
+  if (cache.sales) return cache.sales;
+  const [u, i] = await Promise.all([sb.rpc('sales_names'), sb.from('sales_invoice').select('sales_name').not('sales_name', 'is', null).limit(2000)]);
+  const names = (u.data || []).map(x => typeof x === 'string' ? x : Object.values(x)[0]);
+  return cache.sales = [...new Set([...names, ...(i.data || []).map(r => r.sales_name)])].sort((a, b) => a.localeCompare(b));
+}
+async function fillProjects() { const dl = $('#projlist'); if (dl) dl.innerHTML = (await projectList()).map(n => `<option value="${esc(n)}">`).join('');
+  const sl = $('#saleslist'); if (sl) sl.innerHTML = (await salesList()).map(n => `<option value="${esc(n)}">`).join(''); }
 
 // ---------- stok & kartu stok (trace inventory) ----------
 async function viewStock() {
