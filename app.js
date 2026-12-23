@@ -779,45 +779,57 @@ async function loadXLSX() {
   return window.XLSX;
 }
 function parseEstimator(XLSX, wb) {
+  // Format estimator RKU: baris judul seksi ("A. PANEL"), kolom No, Description, Brand, Part No, Qty, Unit, List Price, Factor, Disc%,
+  // Final Unit Price (= modal/unit), Total Price (= modal), Sell Price (= harga jual TOTAL per baris), Remarks.
+  // Tanpa kolom Sell Price: Final Unit Price dianggap harga jual, modal = final / factor.
   const out = [], multi = wb.SheetNames.length > 1;
   const low = v => String(v ?? '').trim().toLowerCase();
   const n = v => { if (typeof v === 'number') return v; const t = String(v ?? '').replace(/[^\d,.-]/g, ''); if (!t) return NaN; return Number(/,\d{1,2}$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '')); };
   for (const name of wb.SheetNames) {
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' });
     let h = -1, col = {};
-    for (let r = 0; r < Math.min(rows.length, 25) && h < 0; r++) {
+    for (let r = 0; r < Math.min(rows.length, 30) && h < 0; r++) {
       const c = {}; rows[r].forEach((v, i) => {
         const t = low(v); if (!t) return;
         if (c.qty == null && /^(qty|quantity|jumlah|vol(ume)?|q'ty)\b/.test(t)) c.qty = i;
-        else if (c.price == null && /final/.test(t) && /(price|harga)/.test(t)) c.price = i;
+        else if (c.sell == null && /(sell|jual)/.test(t)) { c.sell = i; c.sellUnit = /(unit|satuan)/.test(t); }
+        else if (c.final == null && /final/.test(t)) c.final = i;
         else if (c.list == null && /(list|pricelist|harga list)/.test(t)) c.list = i;
         else if (c.total == null && /total/.test(t)) c.total = i;
         else if (c.price2 == null && /(unit price|harga satuan|^harga$|^price$)/.test(t)) c.price2 = i;
         else if (c.factor == null && /fa[ck]tor/.test(t)) c.factor = i;
         else if (c.disc == null && /disc|diskon/.test(t)) c.disc = i;
+        else if (c.part == null && /(part ?no|part ?number|kode|catalog|cat\.? ?no|type no)/.test(t)) c.part = i;
         else if (c.brand == null && /(brand|merk|merek)/.test(t)) c.brand = i;
         else if (c.uom == null && /^(unit|sat|satuan|uom)$/.test(t)) c.uom = i;
         else if (c.remarks == null && /(remark|keterangan|catatan|note)/.test(t)) c.remarks = i;
         else if (c.panel == null && /^panel/.test(t)) c.panel = i;
+        else if (c.no == null && /^(no|no\.|#)$/.test(t)) c.no = i;
         else if (c.desc == null && /(description|deskripsi|uraian|nama barang|^item|material|^type|^tipe)/.test(t)) c.desc = i;
       });
-      if (c.qty != null && c.desc != null && (c.price != null || c.price2 != null || c.total != null || c.list != null)) { h = r; col = c; }
+      if (c.qty != null && c.desc != null && [c.final, c.price2, c.total, c.list, c.sell].some(x => x != null)) { h = r; col = c; }
     }
     if (h < 0) continue;
-    if (col.price == null) col.price = col.price2;
+    let section = multi ? name : '';
     for (const row of rows.slice(h + 1)) {
       const desc = String(row[col.desc] ?? '').trim(), qty = n(row[col.qty]);
+      const first = String(row[col.no ?? 0] ?? '').trim();
+      if (!desc && first && isNaN(Number(first))) { section = (multi ? name + ' — ' : '') + first.replace(/^[A-Z]\.\s*/, ''); continue; }   // judul seksi "A. PANEL"
       if (!desc || !(qty > 0) || /^(sub ?total|total|grand total|ppn|jumlah)\b/i.test(desc)) continue;
-      let price = col.price != null ? n(row[col.price]) : NaN;
       const list = col.list != null ? n(row[col.list]) : NaN, fac = col.factor != null ? n(row[col.factor]) : NaN;
       let disc = col.disc != null ? n(row[col.disc]) : NaN; if (disc > 1) disc /= 100;
-      if (!(price >= 0) && list >= 0) price = list * (fac > 0 ? fac : 1) * (1 - (disc >= 0 ? disc : 0));
-      if (!(price >= 0) && col.total != null) price = n(row[col.total]) / qty;
-      if (!(price >= 0)) price = 0;
-      const cost = fac > 0 ? price / fac : null;
-      out.push({ section: col.panel != null && row[col.panel] ? String(row[col.panel]).trim() : (multi ? name : ''), description: desc,
-        brand: col.brand != null ? String(row[col.brand] ?? '').trim() : '', uom: col.uom != null ? String(row[col.uom] ?? '').trim() : '',
-        qty, price: Math.round(price), unit_cost: cost != null ? Math.round(cost) : null, remarks: col.remarks != null ? String(row[col.remarks] ?? '').trim() : '' });
+      let fin = col.final != null ? n(row[col.final]) : col.price2 != null ? n(row[col.price2]) : NaN;
+      if (!(fin >= 0) && list >= 0) fin = list * (fac > 0 ? fac : 1) * (1 - (disc >= 0 ? disc : 0));
+      if (!(fin >= 0) && col.total != null) fin = n(row[col.total]) / qty;
+      if (!(fin >= 0)) fin = 0;
+      let price, cost;
+      if (col.sell != null) { const sv = n(row[col.sell]); price = sv >= 0 ? (col.sellUnit ? sv : sv / qty) : 0; cost = fin; }
+      else { price = fin; cost = fac > 0 ? fin / fac : null; }
+      const rm = col.remarks != null ? String(row[col.remarks] ?? '').trim() : '';
+      out.push({ section: col.panel != null && row[col.panel] ? String(row[col.panel]).trim() : section, description: desc,
+        brand: col.brand != null ? String(row[col.brand] ?? '').trim() : '', part_no: col.part != null ? String(row[col.part] ?? '').trim() : '',
+        uom: col.uom != null ? String(row[col.uom] ?? '').trim() : '', qty: Math.round(qty * 1000) / 1000,
+        price: Math.round(price), unit_cost: cost != null ? Math.round(cost) : null, remarks: rm, tbq: /\bTBQ\b/i.test(rm) || !(price > 0) });
     }
   }
   return out;
@@ -882,7 +894,8 @@ async function viewQuotationForm(editId) {
     if (pre.item_id) { $('.it', tr).dataset.id = pre.item_id; $('.it', tr).value = pre.sku || ''; }
     if (pre.qty != null) $('.q', tr).value = String(Number(pre.qty)).replace('.', ',');
     if (pre.unit_cost != null) $('.c', tr).value = rp(pre.unit_cost); if (pre.price != null) $('.p', tr).value = rp(pre.price);
-    tr.dataset.uom = pre.uom || ''; tr.dataset.rm = pre.remarks || '';
+    tr.dataset.uom = pre.uom || ''; tr.dataset.rm = pre.remarks || ''; tr.dataset.pn = pre.part_no || '';
+    if (pre.tbq) tr.style.background = '#fde8e8'; if (pre.part_no) $('.br', tr).title = 'Part no: ' + pre.part_no;
     $('.rm', tr).onclick = () => { tr.remove(); calc(); }; tr.addEventListener('input', calc);
   };
   const calc = () => {
@@ -919,18 +932,24 @@ async function viewQuotationForm(editId) {
       its.forEach(x => { bySku.set(x.sku.toLowerCase(), x); if (x.description) byDesc.set(x.description.toLowerCase(), x); });
       [...tb.rows].forEach(r => { if (!$('.ds', r).value && !$('.it', r).dataset.id) r.remove(); });
       let match = 0;
-      rows.forEach(r => { const k = r.description.toLowerCase(), x = bySku.get(k) || byDesc.get(k);
+      const skuList = its.map(x => [x.sku.toLowerCase(), x]);
+      const find = r => { const k = r.description.toLowerCase(), pn = (r.part_no || '').toLowerCase(), br = (r.brand || '').toLowerCase();
+        let x = bySku.get(k) || byDesc.get(k); if (x || pn.length < 4 || pn === '-') return x;
+        x = bySku.get(pn) || bySku.get(br + ' ' + pn); if (x) return x;
+        const hit = skuList.filter(([s]) => s.endsWith(' ' + pn) || s.replace(/[\s-]/g, '') === pn.replace(/[\s-]/g, '')); return hit.length === 1 ? hit[0][1] : null; };
+      rows.forEach(r => { const x = find(r);
         if (x) { match++; r.item_id = x.id; r.sku = x.sku; if (r.unit_cost == null && x.avg_cost > 0) r.unit_cost = Math.round(x.avg_cost); }
         addLine(r); });
       calc(); srcFile = file;
-      $('#xlinfo').textContent = `${rows.length} baris diimpor dari ${wb.SheetNames.length} sheet, ${match} cocok dengan item stok. Periksa HPP yang 0.`;
+      const tbq = rows.filter(r => r.tbq).length;
+      $('#xlinfo').innerHTML = `${rows.length} baris diimpor, ${match} cocok dengan item stok.` + (tbq ? ` <b style="color:var(--bad)">${tbq} baris TBQ / harga 0 (ditandai merah) — isi harganya dulu.</b>` : '');
     } catch (err) { $('#xlinfo').textContent = ''; toast(errMsg(err), 1); }
     e.target.value = '';
   });
   $('#f').addEventListener('submit', async e => {
     e.preventDefault(); const cid = +$('#cust').dataset.id; if (!cid) return toast('Pilih customer dari daftar', 1);
     const lines = [...tb.rows].map(r => ({ section: $('.sec', r).value.trim(), item_id: $('.it', r).dataset.id ? +$('.it', r).dataset.id : null, description: $('.ds', r).value.trim(),
-      brand: $('.br', r).value.trim(), qty: num($('.q', r).value.replace('.', ',')), unit_cost: num($('.c', r).value), price: num($('.p', r).value), uom: r.dataset.uom, remarks: r.dataset.rm }))
+      brand: $('.br', r).value.trim(), part_no: r.dataset.pn, qty: num($('.q', r).value.replace('.', ',')), unit_cost: num($('.c', r).value), price: num($('.p', r).value), uom: r.dataset.uom, remarks: r.dataset.rm }))
       .filter(l => l.description || l.item_id);
     if (!lines.length) return toast('Isi minimal satu baris', 1);
     if (lines.some(l => !(l.qty > 0))) return toast('Qty harus lebih dari 0', 1);
@@ -967,8 +986,8 @@ async function viewQuotation(id) {
     <div><h1 style="margin:0">PENAWARAN HARGA</h1><div style="font-size:18px;font-weight:600">${esc(q.quo_no)}</div></div>
     <div><div class="muted">Kepada</div><b>${esc(c?.name)}</b>${qq?.attn ? `<div>Up. ${esc(qq.attn)}</div>` : ''}<div style="white-space:pre-line">${esc(c?.address || '')}</div></div>
     <div><div>Tanggal: <b>${fdate(q.quo_date)}</b></div>${q.valid_until ? `<div>Berlaku s/d: <b>${fdate(q.valid_until)}</b></div>` : ''}${q.project_name ? `<div>Proyek: <b>${esc(q.project_name)}</b></div>` : ''}${q.sales_name ? `<div>Sales: <b>${esc(q.sales_name)}</b></div>` : ''}</div></div>
-  <div class="scroll" style="margin-top:16px"><table><thead><tr><th>#</th><th>Deskripsi</th><th>Merk</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody>
-  ${groups.map(g => `${g.name ? `<tr><td colspan="6" style="background:var(--pri2)"><b>${esc(g.name)}</b></td></tr>` : ''}${g.rows.map(l => `<tr><td>${++no}</td><td>${esc(l.description)}${l.remarks ? `<br><small class="muted">${esc(l.remarks)}</small>` : ''}</td><td>${esc(l.brand || '')}</td><td class="num">${fnum(l.qty)} ${esc(l.uom || '')}</td><td class="num">${rp(l.price)}</td><td class="num">${rp(l.amount)}</td></tr>`).join('')}
+  <div class="scroll" style="margin-top:16px"><table><thead><tr><th>#</th><th>Deskripsi</th><th>Merk / part no</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody>
+  ${groups.map(g => `${g.name ? `<tr><td colspan="6" style="background:var(--pri2)"><b>${esc(g.name)}</b></td></tr>` : ''}${g.rows.map(l => `<tr><td>${++no}</td><td>${esc(l.description)}${l.remarks ? `<br><small class="muted no-print" title="catatan internal, tidak ikut tercetak">${esc(l.remarks)}</small>` : ''}</td><td>${esc(l.brand || '')}${l.part_no ? `<br><small class="muted">${esc(l.part_no)}</small>` : ''}</td><td class="num">${fnum(l.qty)} ${esc(l.uom || '')}</td><td class="num">${rp(l.price)}</td><td class="num">${rp(l.amount)}</td></tr>`).join('')}
     ${g.name && groups.length > 1 ? `<tr><td colspan="5" class="right"><i>Subtotal ${esc(g.name)}</i></td><td class="num"><i>${rp(g.rows.reduce((s, l) => s + Number(l.amount), 0))}</i></td></tr>` : ''}`).join('')}
   </tbody></table></div>
   <div class="tot" style="margin-top:12px"><div><span>Subtotal</span><span class="num">${rp(q.subtotal)}</span></div>${Number(q.discount) ? `<div><span>Diskon</span><span class="num">-${rp(q.discount)}</span></div>` : ''}<div><span>PPN</span><span class="num">${rp(q.ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(q.total)}</span></div></div>
