@@ -840,7 +840,7 @@ function parseEstimator(XLSX, wb) {
 
 // ---- daftar penawaran ----
 async function viewQuotations() {
-  app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Penawaran</h1>${can('sales', 'finance') ? '<a class="btn" href="#po-cust">PO customer</a>' : ''}${can('sales', 'finance', 'penawaran') ? '<a class="btn pri" href="#penawaran-baru">+ Penawaran baru</a>' : ''}</div>
+  app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Penawaran</h1><a class="btn" href="#estimasi" id="estbtn">Estimasi masuk</a>${can('sales', 'finance') ? '<a class="btn" href="#po-cust">PO customer</a>' : ''}${can('sales', 'finance', 'penawaran') ? '<a class="btn pri" href="#penawaran-baru">+ Penawaran baru</a>' : ''}</div>
   <div class="bar"><input id="q" type="search" placeholder="No. / customer / proyek / sales" style="flex:1">
   <select id="st"><option value="act">Draft + terkirim</option><option value="">Semua</option><option value="won">Jadi PO</option><option value="lost">Kalah</option></select></div>
   <div class="scroll card" style="padding:0"><table><thead><tr><th>No. penawaran</th><th>Tanggal</th><th>Customer / proyek</th><th>Sales</th><th class="num">Total</th><th class="num">Margin</th><th>Status</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
@@ -855,12 +855,13 @@ async function viewQuotations() {
   };
   $('#q').addEventListener('input', () => { if ($('#q').value.trim() && $('#st').value === 'act') $('#st').value = ''; clearTimeout(h); h = setTimeout(load, 300); });
   $('#st').addEventListener('change', load);
+  sb.from('estimate').select('id', { count: 'exact', head: true }).eq('status', 'baru').then(({ count }) => { if (count) $('#estbtn').innerHTML = `Estimasi masuk <span class="pill p-late" style="margin-left:6px">${count} baru</span>`; });
   $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-i]'); if (tr) location.hash = '#penawaran-' + tr.dataset.i; });
   load();
 }
 
 // ---- form penawaran (baru / edit) ----
-async function viewQuotationForm(editId) {
+async function viewQuotationForm(editId, estId) {
   if (!can('sales', 'finance', 'penawaran')) return deny('membuat penawaran');
   app.innerHTML = `<h1 id="ttl">Penawaran baru</h1><form id="f" class="card" autocomplete="off">
   <div class="grid2">
@@ -883,7 +884,7 @@ async function viewQuotationForm(editId) {
     <label>Catatan internal<textarea id="memo" rows="2"></textarea></label></div>
     <div class="tot" id="tot"></div></div>
   <p class="right"><button class="pri" id="save">Simpan penawaran</button></p></form><div id="dlg"></div>`;
-  const tb = $('#ln'); let srcFile = null;
+  const tb = $('#ln'); let srcFile = null, estimateId = null;
   const addLine = (pre = {}) => {
     const tr = document.createElement('tr');
     tr.innerHTML = `<td><input class="sec"></td><td><div class="ac"><input class="it" placeholder="SKU"></div></td><td><input class="ds"></td><td><input class="br"></td>
@@ -924,8 +925,7 @@ async function viewQuotationForm(editId) {
   $('#add').onclick = () => addLine(); ['ppn', 'disc'].forEach(i => $('#' + i).addEventListener('input', calc));
   autocomplete($('#cust'), customers, x => ({ main: x.name, sub: x.address || '', text: x.name + ' ' + (x.company || '') }), () => {});
   $('#newc').onclick = () => customerDialog(c => { $('#cust').value = c.name; $('#cust').dataset.id = c.id; });
-  $('#xl').addEventListener('change', async e => {
-    const file = e.target.files[0]; if (!file) return;
+  const importFile = async (file, asSource = true) => {
     try {
       $('#xlinfo').textContent = 'Membaca file…';
       const XLSX = await loadXLSX(); const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
@@ -943,12 +943,25 @@ async function viewQuotationForm(editId) {
       rows.forEach(r => { const x = find(r);
         if (x) { match++; r.item_id = x.id; r.sku = x.sku; if (r.unit_cost == null && x.avg_cost > 0) r.unit_cost = Math.round(x.avg_cost); }
         addLine(r); });
-      calc(); srcFile = file;
+      calc(); if (asSource) srcFile = file;
       const tbq = rows.filter(r => r.tbq).length;
       $('#xlinfo').innerHTML = `${rows.length} baris diimpor, ${match} cocok dengan item stok.` + (tbq ? ` <b style="color:var(--bad)">${tbq} baris TBQ / harga 0 (ditandai merah) — isi harganya dulu.</b>` : '');
     } catch (err) { $('#xlinfo').textContent = ''; toast(errMsg(err), 1); }
-    e.target.value = '';
-  });
+  };
+  $('#xl').addEventListener('change', async e => { const f = e.target.files[0]; if (f) await importFile(f); e.target.value = ''; });
+  if (estId && !editId) {
+    const { data: es, error: ee } = await sb.from('v_estimate_list').select('*').eq('id', estId).single();
+    if (ee) return toast(errMsg(ee), 1);
+    estimateId = estId;
+    if (es.customer_id) { const c = (await customers()).find(x => x.id === es.customer_id); if (c) { $('#cust').value = c.name; $('#cust').dataset.id = c.id; } }
+    if (es.project_name) $('#proj').value = es.project_name; if (es.assigned_to) $('#sales').value = es.assigned_to;
+    $('#ttl').textContent = 'Penawaran dari estimasi: ' + es.title;
+    $('#ttl').insertAdjacentHTML('afterend', `<div class="card" style="margin-bottom:12px">Estimasi dari ${esc(es.created_by_name || '-')}${es.customer && !es.customer_id ? ` · customer: <b>${esc(es.customer)}</b> (pilih/buat di bawah)` : ''}${es.note ? `<br>Catatan: ${esc(es.note)}` : ''}
+      <p class="bar" style="margin:8px 0 0"><button type="button" class="pri" id="impEst">Impor file estimasi asli (${esc(es.file_name || 'xlsx')})</button> <span class="muted">atau pakai tombol "Impor dari Excel estimator" untuk file hasil olahan Anda</span></p></div>`);
+    $('#impEst').onclick = async () => {
+      const { data: blob, error: de } = await sb.storage.from('dokumen').download(es.file_path); if (de) return toast(errMsg(de), 1);
+      await importFile(new File([blob], es.file_name || 'estimasi.xlsx'), false); };
+  }
   $('#f').addEventListener('submit', async e => {
     e.preventDefault(); const cid = +$('#cust').dataset.id; if (!cid) return toast('Pilih customer dari daftar', 1);
     const lines = [...tb.rows].map(r => ({ section: $('.sec', r).value.trim(), item_id: $('.it', r).dataset.id ? +$('.it', r).dataset.id : null, description: $('.ds', r).value.trim(),
@@ -960,7 +973,7 @@ async function viewQuotationForm(editId) {
     try {
       const source_file = srcFile ? await uploadDoc(srcFile, 'penawaran/estimasi') : null;
       const { data, error } = await sb.rpc('save_quotation', { p_id: editId || null, p_lines: lines, p_head: { customer_id: cid, quo_date: $('#d').value, valid_until: $('#vu').value || null,
-        attn: $('#attn').value, project_name: $('#proj').value, sales_name: $('#sales').value, with_ppn: $('#ppn').checked, discount: num($('#disc').value), terms: $('#terms').value, memo: $('#memo').value, source_file } });
+        attn: $('#attn').value, project_name: $('#proj').value, sales_name: $('#sales').value, with_ppn: $('#ppn').checked, discount: num($('#disc').value), terms: $('#terms').value, memo: $('#memo').value, source_file, estimate_id: estimateId } });
       if (error) throw error;
       cache.proj = null; cache.sales = null; toast('Penawaran tersimpan'); location.hash = '#penawaran-' + data;
     } catch (err) { toast('Gagal: ' + errMsg(err), 1); } finally { $('#save') && ($('#save').disabled = false); }
@@ -1080,13 +1093,65 @@ async function viewCustomerPOs() {
   load();
 }
 
+
+// ---- estimasi masuk (file xlsx dari estimator untuk diolah sales penawaran) ----
+const EST = { baru: 'Baru', diproses: 'Diproses', jadi_penawaran: 'Jadi penawaran', batal: 'Batal' };
+async function viewEstimates() {
+  app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Estimasi masuk</h1><a class="btn" href="#penawaran">Penawaran</a>${can('sales', 'finance', 'penawaran') ? '<a class="btn pri" href="#estimasi-baru">+ Upload estimasi</a>' : ''}</div>
+  <div class="bar"><select id="st"><option value="todo">Baru + diproses</option><option value="">Semua</option></select></div>
+  <div class="scroll card" style="padding:0"><table><thead><tr><th>Tanggal</th><th>Judul</th><th>Customer / proyek</th><th>Untuk</th><th>Dari</th><th>Status</th></tr></thead><tbody id="tb"></tbody></table></div>`;
+  const load = async () => { let q = sb.from('v_estimate_list').select('*').order('created_at', { ascending: false }).limit(300);
+    if ($('#st').value === 'todo') q = q.in('status', ['baru', 'diproses']);
+    const { data, error } = await q; if (error) return toast(errMsg(error), 1);
+    $('#tb').innerHTML = data.map(r => `<tr class="click" data-i="${r.id}"><td>${fdate(r.created_at.slice(0, 10))}</td><td><b>${esc(r.title)}</b></td><td>${esc(r.customer || '')}${r.project_name ? `<br><small class="muted">${esc(r.project_name)}</small>` : ''}</td><td>${esc(r.assigned_to || '')}</td><td>${esc(r.created_by_name || '')}</td><td><span class="pill p-${r.status === 'jadi_penawaran' ? 'paid' : r.status === 'batal' ? 'void' : 'open'}">${EST[r.status]}</span>${r.quo_no ? `<br><small>${esc(r.quo_no)}</small>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Tidak ada estimasi</td></tr>'; };
+  $('#st').addEventListener('change', load);
+  $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-i]'); if (tr) location.hash = '#estimasi-' + tr.dataset.i; });
+  load();
+}
+async function viewEstimateForm() {
+  if (!can('sales', 'finance', 'penawaran')) return deny('upload estimasi');
+  app.innerHTML = `<h1>Upload estimasi</h1><form id="f" class="card" autocomplete="off"><div class="grid2">
+    <label>Judul<input id="tt" required placeholder="mis. Panel Sinkron 2x1600A Armen Rev1"></label>
+    <label>File estimasi (.xlsx)<input id="fl" type="file" accept=".xlsx,.xls" required></label>
+    <label>Customer (kalau sudah ada di daftar)<div class="ac"><input id="cust" placeholder="ketik min. 2 huruf" style="width:100%"></div></label>
+    <label>…atau nama customer baru<input id="ctext"></label>
+    <label>Nama proyek<input id="proj" list="projlist"><datalist id="projlist"></datalist></label>
+    <label>Untuk sales<input id="sales" list="saleslist"><datalist id="saleslist"></datalist></label>
+    <label style="grid-column:1/-1">Catatan untuk sales<textarea id="note" rows="3" placeholder="mis. TBQ meter DC tolong cari harga; margin minimal 25%"></textarea></label></div>
+  <p class="right"><button class="pri" id="save">Upload</button></p></form>`;
+  fillProjects();
+  autocomplete($('#cust'), customers, x => ({ main: x.name, sub: x.address || '', text: x.name + ' ' + (x.company || '') }), () => {});
+  $('#f').addEventListener('submit', async e => { e.preventDefault(); const file = $('#fl').files[0]; if (!file) return toast('Pilih file', 1);
+    $('#save').disabled = true;
+    try { const path = await uploadDoc(file, 'estimasi');
+      const { data, error } = await sb.rpc('create_estimate', { p_title: $('#tt').value.trim(), p_customer_id: +$('#cust').dataset.id || null, p_customer_text: $('#ctext').value.trim() || ($('#cust').dataset.id ? null : $('#cust').value.trim()) || null,
+        p_project: $('#proj').value.trim() || null, p_assigned: $('#sales').value.trim() || null, p_note: $('#note').value.trim() || null, p_file_path: path, p_file_name: file.name });
+      if (error) throw error; toast('Estimasi terupload'); location.hash = '#estimasi-' + data;
+    } catch (err) { toast('Gagal: ' + errMsg(err), 1); } finally { $('#save') && ($('#save').disabled = false); } });
+}
+async function viewEstimate(id) {
+  const { data: e, error } = await sb.from('v_estimate_list').select('*').eq('id', id).single(); if (error) return toast(errMsg(error), 1);
+  const act = ['baru', 'diproses'].includes(e.status) && can('sales', 'finance', 'penawaran');
+  app.innerHTML = `<div class="bar"><button onclick="history.back()">← Kembali</button><button id="dl">⬇ Download file estimasi</button>
+    ${act ? `<a class="btn pri" href="#penawaran-baru-est${id}">Buat penawaran dari estimasi ini</a>${e.status === 'baru' ? '<button id="proc">Tandai diproses</button>' : ''}<button class="danger" id="cancel">Batal</button>` : ''}
+    ${e.quotation_id ? `<a class="btn pri" href="#penawaran-${e.quotation_id}">Penawaran ${esc(e.quo_no)}</a>` : ''}</div>
+  <div class="card"><h1 style="margin:0">${esc(e.title)}</h1><p><span class="pill p-${e.status === 'jadi_penawaran' ? 'paid' : e.status === 'batal' ? 'void' : 'open'}">${EST[e.status]}</span></p>
+  <table><tbody><tr><td class="muted">File</td><td>${esc(e.file_name || '')}</td></tr><tr><td class="muted">Customer</td><td>${esc(e.customer || '-')}</td></tr><tr><td class="muted">Proyek</td><td>${esc(e.project_name || '-')}</td></tr>
+  <tr><td class="muted">Untuk sales</td><td>${esc(e.assigned_to || '-')}</td></tr><tr><td class="muted">Dari</td><td>${esc(e.created_by_name || '-')} · ${fdate(e.created_at.slice(0, 10))}</td></tr>
+  <tr><td class="muted">Catatan</td><td style="white-space:pre-line">${esc(e.note || '-')}</td></tr></tbody></table>
+  <p class="muted">Alur: download file → olah di Excel (harga, TBQ, margin) → <b>Buat penawaran dari estimasi ini</b> → impor file hasil olahan (atau file asli) → simpan.</p></div>`;
+  $('#dl').onclick = () => openDoc(e.file_path);
+  $('#proc')?.addEventListener('click', async () => { const { error } = await sb.rpc('set_estimate_status', { p_id: id, p_status: 'diproses' }); if (error) return toast(errMsg(error), 1); viewEstimate(id); });
+  $('#cancel')?.addEventListener('click', async () => { if (!confirm('Batalkan estimasi ini?')) return; const { error } = await sb.rpc('set_estimate_status', { p_id: id, p_status: 'batal' }); if (error) return toast(errMsg(error), 1); viewEstimate(id); });
+}
+
 // ---------------- router ----------------
 async function route() {
   if (!me) return;
   const quoteOnly = me && me.role === 'penawaran';
   document.querySelectorAll('#nav a').forEach(a => { a.hidden = quoteOnly && !['#penawaran', '#stok'].includes(a.getAttribute('href')); });
   let h = location.hash || (quoteOnly ? '#penawaran' : '#piutang');
-  if (quoteOnly && !/^#(penawaran|stok|password)/.test(h)) { h = '#penawaran'; history.replaceState(null, '', h); }
+  if (quoteOnly && !/^#(penawaran|estimasi|stok|password)/.test(h)) { h = '#penawaran'; history.replaceState(null, '', h); }
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === h));
   app.innerHTML = '<p class="muted pad">Memuat…</p>';
   try {
@@ -1097,6 +1162,10 @@ async function route() {
     else if (h === '#invoice-baru') await viewNewInvoice();
     else if ((m = h.match(/^#invoice-baru-pocust(\d+)$/))) await viewNewInvoice(null, +m[1]);
     else if (h === '#penawaran') await viewQuotations();
+    else if (h === '#estimasi') await viewEstimates();
+    else if (h === '#estimasi-baru') await viewEstimateForm();
+    else if ((m = h.match(/^#estimasi-(\d+)$/))) await viewEstimate(+m[1]);
+    else if ((m = h.match(/^#penawaran-baru-est(\d+)$/))) await viewQuotationForm(null, +m[1]);
     else if (h === '#penawaran-baru') await viewQuotationForm();
     else if ((m = h.match(/^#penawaran-edit-(\d+)$/))) await viewQuotationForm(+m[1]);
     else if ((m = h.match(/^#penawaran-(\d+)$/))) await viewQuotation(+m[1]);
