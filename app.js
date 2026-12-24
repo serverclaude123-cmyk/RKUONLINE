@@ -149,10 +149,29 @@ async function viewNewInvoice(editId, fromPo) {
   <p class="right"><button class="pri" id="save">Simpan invoice</button></p></form>
   <div id="dlg"></div>`;
   const tb = $('#ln'); let poTotal = null;
+  const addComp = (tr, c = {}) => {
+    const cr = document.createElement('tr');
+    cr.innerHTML = `<td><div class="ac"><input class="cit" placeholder="SKU stok"></div></td><td><input class="cds" placeholder="deskripsi"></td><td><input class="cq num" inputmode="decimal" style="width:80px" value="${c.qty != null ? String(Number(c.qty)).replace('.', ',') : 1}"></td><td class="muted cst"></td><td><button type="button" class="danger crm" aria-label="hapus komponen">✕</button></td>`;
+    $('.cl', tr._sub).appendChild(cr);
+    autocomplete($('.cit', cr), items, x => ({ main: x.sku, sub: `${x.description || ''} · stok ${rp(x.qty_on_hand)} · HPP ${rp(x.avg_cost)}`, text: x.sku + ' ' + (x.description || '') }), x => {
+      if (!$('.cds', cr).value) $('.cds', cr).value = x.description || x.sku; $('.cst', cr).textContent = `stok ${rp(x.qty_on_hand)} · HPP ${rp(x.avg_cost)}`; });
+    if (c.item_id) { $('.cit', cr).dataset.id = c.item_id; $('.cit', cr).value = c.sku || ''; }
+    $('.cds', cr).value = c.description || '';
+    $('.crm', cr).onclick = () => { cr.remove(); cnt(tr); }; cnt(tr);
+  };
+  const cnt = tr => { const n = $('.cl', tr._sub).rows.length; $('.cb', tr).textContent = n ? `📦 ${n}` : '📦'; $('.cb', tr).title = n ? `${n} komponen (stok keluar) — klik untuk lihat` : 'Tambah rincian komponen yang keluar dari stok'; };
   const addLine = (pre) => {
-    const tr = document.createElement('tr');
-    tr.innerHTML = `<td><div class="ac"><input class="it" placeholder="SKU / nama"></div><small class="muted st"></small></td><td><input class="ds"></td><td><input class="q num" inputmode="decimal" value="1"></td><td><input class="p num" inputmode="numeric" value="0"></td><td class="num am">0</td><td style="text-align:center"><input type="checkbox" class="np" style="min-height:auto"></td><td><button type="button" class="danger rm" aria-label="hapus baris">✕</button></td>`;
+    const tr = document.createElement('tr'); tr.className = 'ln';
+    tr.innerHTML = `<td><div class="ac"><input class="it" placeholder="SKU / nama"></div><small class="muted st"></small></td><td><input class="ds"></td><td><input class="q num" inputmode="decimal" value="1"></td><td><input class="p num" inputmode="numeric" value="0"></td><td class="num am">0</td><td style="text-align:center"><input type="checkbox" class="np" style="min-height:auto"></td><td style="white-space:nowrap"><button type="button" class="cb">📦</button> <button type="button" class="danger rm" aria-label="hapus baris">✕</button></td>`;
     tb.appendChild(tr);
+    const sub = document.createElement('tr'); sub.className = 'sub'; sub.hidden = true;
+    sub.innerHTML = `<td colspan="7" style="background:var(--pri2);padding:8px 12px"><b>Rincian barang keluar dari stok</b> <span class="muted">(tidak tercetak; harga 0, dipakai untuk stok &amp; HPP)</span>
+      <table style="margin-top:6px"><thead><tr><th style="min-width:240px">Item stok</th><th style="min-width:220px">Deskripsi</th><th class="num">Qty total</th><th></th><th></th></tr></thead><tbody class="cl"></tbody></table>
+      <button type="button" class="ca">+ Komponen</button></td>`;
+    tr.after(sub); tr._sub = sub;
+    $('.cb', tr).onclick = () => { sub.hidden = !sub.hidden; if (!sub.hidden && !$('.cl', sub).rows.length) addComp(tr); };
+    $('.ca', sub).onclick = () => addComp(tr);
+    (pre?.components || []).forEach(c => addComp(tr, c)); cnt(tr);
     autocomplete($('.it', tr), items, x => ({ main: x.sku, sub: `${x.description || ''} · stok ${rp(x.qty_on_hand)} · harga ${rp(x.sales_price)}`, text: x.sku + ' ' + (x.description || '') }), x => {
       $('.ds', tr).value = x.description || x.sku; if (x.sales_price > 0) $('.p', tr).value = rp(x.sales_price);
       $('.st', tr).textContent = x.kind === 'inventory' ? `Stok: ${rp(x.qty_on_hand)}` + (x.qty_on_hand <= 0 ? ' ⚠ stok kosong/minus' : '') : ''; calc();
@@ -161,17 +180,17 @@ async function viewNewInvoice(editId, fromPo) {
       $('.ds', tr).value = pre.description || ''; $('.q', tr).value = String(Number(pre.qty)).replace('.', ','); $('.p', tr).value = rp(pre.price); $('.np', tr).checked = !!pre.no_ppn; if (pre.no_ppn != null) tr.dataset.npManual = 1; }
     const autoNp = () => { if (!tr.dataset.npManual && /ongkir|ongkos kirim|biaya kirim|pengiriman|freight|delivery|ekspedisi/i.test($('.ds', tr).value)) $('.np', tr).checked = true; };
     $('.ds', tr).addEventListener('input', autoNp); $('.np', tr).addEventListener('change', () => { tr.dataset.npManual = 1; calc(); });
-    $('.rm', tr).onclick = () => { tr.remove(); calc(); };
+    $('.rm', tr).onclick = () => { tr._sub.remove(); tr.remove(); calc(); };
     tr.addEventListener('input', calc);
   };
   const calc = () => {
-    let sub = 0, tax = 0; [...tb.rows].forEach(r => { const a = Math.round(num($('.q', r).value.replace('.', ',')) * num($('.p', r).value)); $('.am', r).textContent = rp(a); sub += a; if (!$('.np', r).checked) tax += a; });
+    let sub = 0, tax = 0; [...tb.querySelectorAll(':scope > tr.ln')].forEach(r => { const a = Math.round(num($('.q', r).value.replace('.', ',')) * num($('.p', r).value)); $('.am', r).textContent = rp(a); sub += a; if (!$('.np', r).checked) tax += a; });
     const disc = num($('#disc').value), base = sub - disc, ppn = $('#ppn').checked ? Math.round((tax - (sub > 0 ? disc * tax / sub : 0)) * 0.11) : 0;
     $('#tot').innerHTML = (tax < sub ? `<div class="muted"><span>Tanpa PPN</span><span class="num">${rp(sub - tax)}</span></div>` : '') + `<div><span>Subtotal</span><span class="num">${rp(sub)}</span></div><div><span>Diskon</span><span class="num">-${rp(disc)}</span></div><div><span>PPN 11%</span><span class="num">${rp(ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(base + ppn)}</span></div>`;
   };
   if (editId) {
     const [{ data: inv, error }, { data: ls }] = await Promise.all([sb.from('sales_invoice').select('*').eq('id', editId).single(),
-      sb.from('sales_invoice_line').select('item_id,description,qty,price,no_ppn,item:item_id(sku)').eq('invoice_id', editId).order('id')]);
+      sb.from('sales_invoice_line').select('id,parent_id,is_component,item_id,description,qty,price,no_ppn,item:item_id(sku)').eq('invoice_id', editId).order('id')]);
     if (error) return toast(errMsg(error), 1);
     if (inv.status !== 'open') { app.innerHTML = '<p class="pad">Hanya invoice yang belum lunas yang bisa diedit.</p>'; return; }
     const note = [inv.qb_txn_id ? 'Invoice pindahan QuickBooks: perubahan dicatat sebagai jurnal koreksi selisihnya (penjualan, PPN, piutang, stok).' : '',
@@ -182,12 +201,13 @@ async function viewNewInvoice(editId, fromPo) {
     $('#cust').value = c ? c.name : ''; $('#cust').dataset.id = inv.customer_id;
     $('#d').value = inv.inv_date; $('#terms').value = Math.round((new Date(inv.due_date) - new Date(inv.inv_date)) / 864e5);
     $('#po').value = inv.po_customer || ''; $('#proj').value = inv.project_name || ''; $('#sales').value = inv.sales_name || ''; $('#memo').value = (inv.memo || ''); $('#disc').value = rp(inv.discount); $('#ppn').checked = Number(inv.ppn_rate) > 0;
-    (ls || []).forEach(l => addLine({ ...l, sku: l.item?.sku }));
+    (ls || []).filter(l => !l.is_component).forEach(l => addLine({ ...l, sku: l.item?.sku, components: ls.filter(c => c.parent_id === l.id).map(c => ({ ...c, sku: c.item?.sku })) }));
     $('#save').textContent = 'Simpan perubahan';
   } else if (fromPo) {
     const [{ data: p, error }, { data: pl }] = await Promise.all([sb.from('v_customer_po_list').select('*').eq('id', fromPo).single(),
-      sb.from('customer_po_line').select('item_id,description,qty,price,item:item_id(sku)').eq('po_id', fromPo).order('line_no')]);
+      sb.from('customer_po_line').select('item_id,description,qty,price,section,is_section,item:item_id(sku)').eq('po_id', fromPo).order('line_no')]);
     if (error) return toast(errMsg(error), 1);
+    const { data: qls } = await sb.from('quotation_line').select('section,item_id,description,qty,item:item_id(sku)').eq('quotation_id', p.quotation_id).order('line_no');
     if (p.invoice_id) { location.hash = '#inv-' + p.invoice_id; return; }
     if (p.check_status === 'beda') { app.innerHTML = '<p class="pad">PO ini masih ada selisih dengan penawaran dan belum disetujui.</p>'; return; }
     const { data: cp } = await sb.from('customer_po').select('with_ppn,discount').eq('id', fromPo).single();
@@ -197,7 +217,7 @@ async function viewNewInvoice(editId, fromPo) {
     $('#ttl').insertAdjacentHTML('afterend', `<p class="muted" style="margin-top:-4px">Diisi dari PO customer yang sudah dicek (${esc(CST[p.check_status])}). Total PO: Rp ${rp(p.total)}.</p>`);
     $('#cust').value = c ? c.name : p.customer; $('#cust').dataset.id = p.customer_id; $('#po').value = p.po_no; $('#proj').value = p.project_name || ''; $('#sales').value = p.sales_name || '';
     $('#ppn').checked = !!cp?.with_ppn; $('#disc').value = rp(cp?.discount || 0);
-    (pl || []).forEach(l => addLine({ ...l, sku: l.item?.sku }));
+    (pl || []).forEach(l => addLine({ ...l, sku: l.item?.sku, components: l.is_section ? (qls || []).filter(q => (q.section || '') === l.section).map(q => ({ item_id: q.item_id, sku: q.item?.sku, description: q.description, qty: Number(q.qty) * Number(l.qty) })) : [] }));
   } else addLine();
   calc();
   $('#add').onclick = () => addLine(); fillProjects();
@@ -208,8 +228,16 @@ async function viewNewInvoice(editId, fromPo) {
   $('#f').addEventListener('submit', async e => {
     e.preventDefault();
     const cid = +$('#cust').dataset.id; if (!cid) return toast('Pilih customer dari daftar', 1);
-    const lines = [...tb.rows].map(r => ({ item_id: $('.it', r).dataset.id ? +$('.it', r).dataset.id : null, description: $('.ds', r).value.trim(), qty: num($('.q', r).value.replace('.', ',')), price: num($('.p', r).value), no_ppn: $('.np', r).checked }))
-      .filter(l => l.item_id || l.description);
+    const lines = [];
+    for (const r of tb.querySelectorAll(':scope > tr.ln')) {
+      const l = { item_id: $('.it', r).dataset.id ? +$('.it', r).dataset.id : null, description: $('.ds', r).value.trim(), qty: num($('.q', r).value.replace('.', ',')), price: num($('.p', r).value), no_ppn: $('.np', r).checked };
+      if (!l.item_id && !l.description) continue;
+      const idx = lines.length; lines.push(l);
+      for (const cr of $('.cl', r._sub).rows) {
+        const c = { component_of: idx, item_id: $('.cit', cr).dataset.id ? +$('.cit', cr).dataset.id : null, description: $('.cds', cr).value.trim(), qty: num($('.cq', cr).value.replace('.', ',')), price: 0, no_ppn: false };
+        if (c.item_id || c.description) lines.push(c);
+      }
+    }
     if (!lines.length) return toast('Isi minimal satu baris', 1);
     if (lines.some(l => !(l.qty > 0))) return toast('Qty harus lebih dari 0', 1);
     if (lines.some(l => !l.item_id && !l.description)) return toast('Baris jasa harus ada deskripsi', 1);
@@ -245,7 +273,7 @@ function customerDialog(done) {
 async function viewInvoice(id) {
   const [{ data: inv, error }, { data: lines }, { data: pays }] = await Promise.all([
     sb.from('v_invoice_list').select('*').eq('id', id).single(),
-    sb.from('sales_invoice_line').select('description,qty,price,amount,no_ppn,item:item_id(sku)').eq('invoice_id', id).order('id'),
+    sb.from('sales_invoice_line').select('id,parent_id,is_component,description,qty,price,amount,no_ppn,cost_at_sale,item:item_id(sku)').eq('invoice_id', id).order('id'),
     sb.from('payment_apply').select('amount,payment:payment_id(id,pay_date,ref_no,bank:bank_acc_id(full_name))').eq('invoice_id', id)]);
   if (error) return toast(errMsg(error), 1);
   const { data: c } = await sb.from('contact').select('name,address,npwp').eq('id', inv.customer_id).single();
@@ -263,7 +291,8 @@ async function viewInvoice(id) {
     <div><div>Tanggal: <b>${fdate(inv.inv_date)}</b></div><div>Jatuh tempo: <b>${fdate(inv.due_date)}</b></div>${inv.po_customer ? `<div>PO: <b>${esc(inv.po_customer)}</b></div>` : ''}${inv.project_name ? `<div>Proyek: <b>${esc(inv.project_name)}</b></div>` : ''}${inv.sales_name ? `<div>Sales: <b>${esc(inv.sales_name)}</b></div>` : ''}</div>
   </div>
   <div class="scroll" style="margin-top:16px"><table><thead><tr><th>#</th><th>Item</th><th>Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody>
-  ${(lines || []).map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.item?.sku || '')}</td><td>${esc(l.description)}${l.no_ppn ? ' <small class="muted">(tanpa PPN)</small>' : ''}</td><td class="num">${Number(l.qty).toLocaleString('id-ID')}</td><td class="num">${rp(l.price)}</td><td class="num">${rp(l.amount)}</td></tr>`).join('')}
+  ${(lines || []).filter(l => !l.is_component).map((l, i) => { const cs = lines.filter(c => c.parent_id === l.id); return `<tr><td>${i + 1}</td><td>${esc(l.item?.sku || '')}</td><td>${esc(l.description)}${l.no_ppn ? ' <small class="muted">(tanpa PPN)</small>' : ''}${cs.length ? ` <button type="button" class="no-print tg" data-p="${l.id}" style="min-height:auto;padding:2px 8px;font-size:12px">▸ Rincian barang keluar (${cs.length})</button>` : ''}</td><td class="num">${Number(l.qty).toLocaleString('id-ID')}</td><td class="num">${rp(l.price)}</td><td class="num">${rp(l.amount)}</td></tr>
+    ${cs.map(c => `<tr class="no-print cr-${l.id}" hidden style="background:var(--pri2)"><td></td><td><small>${esc(c.item?.sku || '')}</small></td><td><small>↳ ${esc(c.description)}</small></td><td class="num"><small>${Number(c.qty).toLocaleString('id-ID')}</small></td><td class="num" colspan="2"><small class="muted">HPP ${c.cost_at_sale != null ? rp(c.qty * c.cost_at_sale) : '— (bukan item stok)'}</small></td></tr>`).join('')}`; }).join('')}
   </tbody></table></div>
   <div class="tot" style="margin-top:12px"><div><span>Subtotal</span><span class="num">${rp(inv.subtotal)}</span></div>${Number(inv.discount) ? `<div><span>Diskon</span><span class="num">-${rp(inv.discount)}</span></div>` : ''}
   <div><span>PPN</span><span class="num">${rp(inv.ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(inv.total)}</span></div>
@@ -275,6 +304,7 @@ async function viewInvoice(id) {
     const r = prompt('Batalkan seluruh pembayaran ini (semua alokasinya dikembalikan)? Tulis alasan:'); if (!r) return;
     const { error } = await sb.rpc('void_payment', { p_payment_id: +btn.dataset.p, p_reason: r }); if (error) return toast(errMsg(error), 1);
     toast('Pembayaran dibatalkan — silakan input ulang'); viewInvoice(id); });
+  app.querySelectorAll('.tg').forEach(b => b.onclick = () => { const rs = app.querySelectorAll('.cr-' + b.dataset.p), show = rs[0]?.hidden; rs.forEach(r => r.hidden = !show); b.textContent = (show ? '▾' : '▸') + b.textContent.slice(1); });
   $('#void')?.addEventListener('click', async () => {
     const box = document.createElement('div'); box.className = 'card no-print'; box.style.marginTop = '12px';
     box.innerHTML = `<form id="vf" class="bar"><label style="flex:1">Alasan pembatalan<input id="vr" required></label><button class="danger">Batalkan invoice ini</button></form>`;
@@ -1040,7 +1070,7 @@ async function viewQuotation(id) {
   const open = ['draft', 'sent'].includes(q.status), mine = can('sales', 'finance', 'penawaran'), poOk = can('sales', 'finance');
   const groups = []; (ls || []).forEach(l => { const g = l.section || ''; let x = groups.find(y => y.name === g); if (!x) groups.push(x = { name: g, rows: [] }); x.rows.push(l); });
   let no = 0;
-  app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button><button onclick="window.print()">Cetak</button>
+  app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button><button onclick="window.print()">Cetak</button>${groups.some(g => g.name) ? '<button id="sumv">Tampilan ringkas per panel</button>' : ''}
     ${open && mine ? `<a class="btn" href="#penawaran-edit-${id}">Edit</a><label class="btn" style="cursor:pointer">📎 Upload penawaran final (PDF)<input type="file" id="qf" accept=".pdf,.xlsx" hidden></label>
       ${poOk ? `<a class="btn pri" href="#po-cust-baru-${id}">PO customer masuk</a>` : ''}<button class="danger" id="lost">Tandai kalah</button>` : ''}
     ${q.po_id && poOk ? `<a class="btn pri" href="#po-cust-${q.po_id}">Lihat PO customer</a>` : ''}</div>
@@ -1053,12 +1083,17 @@ async function viewQuotation(id) {
     <div><h1 style="margin:0">PENAWARAN HARGA</h1><div style="font-size:18px;font-weight:600">${esc(q.quo_no)}</div></div>
     <div><div class="muted">Kepada</div><b>${esc(c?.name)}</b>${qq?.attn ? `<div>Up. ${esc(qq.attn)}</div>` : ''}<div style="white-space:pre-line">${esc(c?.address || '')}</div></div>
     <div><div>Tanggal: <b>${fdate(q.quo_date)}</b></div>${q.valid_until ? `<div>Berlaku s/d: <b>${fdate(q.valid_until)}</b></div>` : ''}${q.project_name ? `<div>Proyek: <b>${esc(q.project_name)}</b></div>` : ''}${q.sales_name ? `<div>Sales: <b>${esc(q.sales_name)}</b></div>` : ''}</div></div>
-  <div class="scroll" style="margin-top:16px"><table><thead><tr><th>#</th><th>Deskripsi</th><th>Merk / part no</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody>
+  <div class="scroll" style="margin-top:16px" id="qfull"><table><thead><tr><th>#</th><th>Deskripsi</th><th>Merk / part no</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody>
   ${groups.map(g => `${g.name ? `<tr><td colspan="6" style="background:var(--pri2)"><b>${esc(g.name)}</b></td></tr>` : ''}${g.rows.map(l => `<tr><td>${++no}</td><td>${esc(l.description)}${l.remarks ? `<br><small class="muted no-print" title="catatan internal, tidak ikut tercetak">${esc(l.remarks)}</small>` : ''}</td><td>${esc(l.brand || '')}${l.part_no ? `<br><small class="muted">${esc(l.part_no)}</small>` : ''}</td><td class="num">${fnum(l.qty)} ${esc(l.uom || '')}</td><td class="num">${rp(l.price)}</td><td class="num">${rp(l.amount)}</td></tr>`).join('')}
     ${g.name && groups.length > 1 ? `<tr><td colspan="5" class="right"><i>Subtotal ${esc(g.name)}</i></td><td class="num"><i>${rp(g.rows.reduce((s, l) => s + Number(l.amount), 0))}</i></td></tr>` : ''}`).join('')}
   </tbody></table></div>
+  <div class="scroll" style="margin-top:16px" id="qsum" hidden><table><thead><tr><th>#</th><th>Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody>
+  ${(() => { let k = 0; return groups.map(g => g.name ? `<tr><td>${++k}</td><td><b>${esc(g.name)}</b><br><small class="muted">lengkap sesuai spesifikasi (${g.rows.length} item)</small></td><td class="num">1 unit</td><td class="num">${rp(g.rows.reduce((t, l) => t + Number(l.amount), 0))}</td><td class="num">${rp(g.rows.reduce((t, l) => t + Number(l.amount), 0))}</td></tr>`
+      : g.rows.map(l => `<tr><td>${++k}</td><td>${esc(l.description)}</td><td class="num">${fnum(l.qty)} ${esc(l.uom || '')}</td><td class="num">${rp(l.price)}</td><td class="num">${rp(l.amount)}</td></tr>`).join('')).join(''); })()}
+  </tbody></table></div>
   <div class="tot" style="margin-top:12px"><div><span>Subtotal</span><span class="num">${rp(q.subtotal)}</span></div>${Number(q.discount) ? `<div><span>Diskon</span><span class="num">-${rp(q.discount)}</span></div>` : ''}<div><span>PPN</span><span class="num">${rp(q.ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(q.total)}</span></div></div>
   ${qq?.terms ? `<div style="margin-top:12px;white-space:pre-line"><b>Syarat & ketentuan</b>\n${esc(qq.terms)}</div>` : ''}</div>`;
+  $('#sumv')?.addEventListener('click', () => { const f = $('#qfull'), sm = $('#qsum'); f.hidden = !f.hidden; sm.hidden = !sm.hidden; $('#sumv').textContent = sm.hidden ? 'Tampilan ringkas per panel' : 'Tampilan rincian lengkap'; });
   $('#qf')?.addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return;
     try { const path = await uploadDoc(f, 'penawaran/final'); const { error } = await sb.rpc('set_quotation_status', { p_id: id, p_status: 'sent', p_quote_file: path });
       if (error) throw error; toast('Penawaran final terupload, status Terkirim'); viewQuotation(id); } catch (err) { toast('Gagal: ' + errMsg(err), 1); } });
@@ -1078,7 +1113,7 @@ async function viewCustomerPOForm(quoId) {
   <div class="grid2"><label>No. PO customer<input id="pono" required></label><label>Tanggal PO<input id="pod" type="date" value="${today()}" required></label>
   <label>File PO (PDF / foto)<input id="pof" type="file" accept=".pdf,image/*" required></label><label>Catatan<input id="memo"></label></div>
   <div class="scroll" style="margin-top:12px"><table class="lines"><thead><tr><th>Deskripsi</th><th class="num">Qty penawaran</th><th class="num">Qty PO</th><th class="num">Harga penawaran</th><th class="num">Harga PO</th><th class="num">Jumlah PO</th><th></th></tr></thead><tbody id="ln"></tbody></table></div>
-  <p><button type="button" id="add">+ Baris tambahan (tidak ada di penawaran)</button></p>
+  <p class="bar"><button type="button" id="add">+ Baris tambahan (tidak ada di penawaran)</button><button type="button" id="mode">Ubah ke 1 baris per panel</button></p>
   <div class="grid2"><div><label><span><input type="checkbox" id="ppn" ${q.ppn > 0 ? 'checked' : ''} style="min-height:auto"> PO kena PPN 11%</span></label><label>Diskon di PO (Rp)<input id="disc" inputmode="numeric" value="${rp(q.discount)}"></label></div><div class="tot" id="tot"></div></div>
   <p class="right"><button class="pri" id="save">Simpan & cek PO</button></p></form>`;
   const tb = $('#ln');
@@ -1086,17 +1121,27 @@ async function viewCustomerPOForm(quoId) {
     tr.innerHTML = `<td>${l ? esc(l.description) + (l.section ? `<br><small class="muted">${esc(l.section)}</small>` : '') : '<input class="ds" placeholder="deskripsi">'}</td><td class="num">${l ? fnum(l.qty) : '-'}</td><td><input class="q num" inputmode="decimal" style="width:80px" value="${l ? String(Number(l.qty)).replace('.', ',') : 1}"></td>
       <td class="num">${l ? rp(l.price) : '-'}</td><td><input class="p num" inputmode="numeric" style="width:130px" value="${l ? rp(l.price) : 0}"></td><td class="num am"></td><td><button type="button" class="danger rm" aria-label="hapus baris">✕</button></td>`;
     tr._q = l; tb.appendChild(tr); $('.rm', tr).onclick = () => { tr.remove(); calc(); }; tr.addEventListener('input', calc); };
+  const addSec = g => { const tr = document.createElement('tr'); tr._s = g;
+    tr.innerHTML = `<td><input class="ds" value="${esc(g.name)}"><br><small class="muted">${g.n} komponen di penawaran — rincian ikut ke invoice untuk stok</small></td><td class="num">1</td><td><input class="q num" inputmode="decimal" style="width:80px" value="1"></td>
+      <td class="num">${rp(g.sum)}</td><td><input class="p num" inputmode="numeric" style="width:130px" value="${rp(g.sum)}"></td><td class="num am"></td><td><button type="button" class="danger rm" aria-label="hapus baris">✕</button></td>`;
+    tb.appendChild(tr); $('.rm', tr).onclick = () => { tr.remove(); calc(); }; tr.addEventListener('input', calc); };
+  const groups = []; (ls || []).forEach(l => { if (!l.section) return; let g = groups.find(x => x.name === l.section); if (!g) groups.push(g = { name: l.section, sum: 0, n: 0 }); g.sum += Number(l.amount); g.n++; });
+  let perPanel = false;
+  const build = () => { tb.innerHTML = ''; if (perPanel) { groups.forEach(addSec); (ls || []).filter(l => !l.section).forEach(addLine); } else (ls || []).forEach(addLine);
+    $('#mode').textContent = perPanel ? 'Ubah ke rincian per komponen' : 'Ubah ke 1 baris per panel'; calc(); };
   const calc = () => { let sub = 0;
     [...tb.rows].forEach(r => { const qy = num($('.q', r).value.replace('.', ',')), p = num($('.p', r).value), a = Math.round(qy * p); sub += a; $('.am', r).textContent = rp(a);
-      const diff = !r._q || qy !== Number(r._q.qty) || p !== Number(r._q.price); r.style.background = diff ? '#fff6d6' : ''; });
+      const diff = r._s ? (qy !== 1 || p !== Math.round(r._s.sum)) : (!r._q || qy !== Number(r._q.qty) || p !== Number(r._q.price)); r.style.background = diff ? '#fff6d6' : ''; });
     const disc = num($('#disc').value), base = sub - disc, ppn = $('#ppn').checked ? Math.round(base * 0.11) : 0, tot = base + ppn;
     $('#tot').innerHTML = `<div><span>Subtotal PO</span><span class="num">${rp(sub)}</span></div><div><span>PPN</span><span class="num">${rp(ppn)}</span></div><div class="g"><span>Total PO</span><span class="num">Rp ${rp(tot)}</span></div>
       <div class="muted"><span>Total penawaran</span><span class="num">Rp ${rp(q.total)}</span></div><div style="color:${tot === Number(q.total) ? 'var(--ok,green)' : 'var(--bad)'}"><span>Selisih</span><span class="num">${rp(tot - q.total)}</span></div>`; };
-  (ls || []).forEach(addLine); calc();
+  build(); if (!groups.length) $('#mode').hidden = true;
+  $('#mode').onclick = () => { perPanel = !perPanel; build(); };
   $('#add').onclick = () => { addLine(null); calc(); }; ['ppn', 'disc'].forEach(i => $('#' + i).addEventListener('input', calc));
   $('#f').addEventListener('submit', async e => {
     e.preventDefault(); const file = $('#pof').files[0]; if (!file) return toast('Lampirkan file PO', 1);
-    const lines = [...tb.rows].map(r => ({ quotation_line_id: r._q ? r._q.id : null, description: r._q ? r._q.description : $('.ds', r).value.trim(), qty: num($('.q', r).value.replace('.', ',')), price: num($('.p', r).value) }));
+    const lines = [...tb.rows].map(r => r._s ? { section_ref: r._s.name, description: $('.ds', r).value.trim() || r._s.name, qty: num($('.q', r).value.replace('.', ',')), price: num($('.p', r).value) }
+      : { quotation_line_id: r._q ? r._q.id : null, description: r._q ? r._q.description : $('.ds', r).value.trim(), qty: num($('.q', r).value.replace('.', ',')), price: num($('.p', r).value) });
     if (!lines.length) return toast('PO harus punya minimal satu baris', 1);
     if (lines.some(l => !(l.qty > 0) || !l.description)) return toast('Setiap baris butuh deskripsi dan qty > 0', 1);
     $('#save').disabled = true;
