@@ -494,6 +494,7 @@ const sumLines = tb => [...tb.rows].reduce((s, r) => { const a = Math.round(num(
 async function viewNewPO(editId) {
   if (!isBuy()) return deny('membuat PO');
   app.innerHTML = `<h1 id="ttl">Purchase order baru</h1><form id="f" class="card" autocomplete="off"><div class="grid2">
+  <label>No. PO<input id="pono" placeholder="kosongkan = otomatis PO/RKU/…"><small class="muted" id="lastpo"></small></label>
   <label>Vendor<div class="ac"><input id="ven" placeholder="ketik min. 2 huruf" required style="width:100%"></div></label>
   <label>Tanggal PO<input id="d" type="date" value="${today()}" required></label>
   <label>Perkiraan barang datang<input id="ed" type="date"></label><label>Nama proyek<input id="proj" list="projlist" placeholder="opsional"><datalist id="projlist"></datalist></label>
@@ -512,7 +513,7 @@ async function viewNewPO(editId) {
       sb.from('purchase_order_line').select('id,item_id,description,qty,qty_received,price,item:item_id(sku)').eq('po_id', editId).order('id')]);
     if (error) return toast(errMsg(error), 1);
     if (!['open', 'partial'].includes(po.status) || po.from_qb) { app.innerHTML = '<p class="pad">PO ini sudah selesai / dari QuickBooks dan tidak bisa diedit.</p>'; return; }
-    $('#ttl').textContent = 'Edit PO ' + po.po_no; $('#ven').value = po.vendor; $('#ven').dataset.id = po.vendor_id;
+    $('#ttl').textContent = 'Edit PO ' + po.po_no; $('#pono').value = po.po_no; $('#ven').value = po.vendor; $('#ven').dataset.id = po.vendor_id;
     $('#d').value = po.po_date; $('#ed').value = po.expected_date || ''; $('#proj').value = po.project_name || ''; $('#memo').value = po.memo || ''; $('#ppn').checked = po.with_ppn;
     (pl || []).forEach(l => add({ po_line_id: l.id, item_id: l.item_id, sku: l.item?.sku, description: l.description, qty: l.qty, price: l.price,
       note: Number(l.qty_received) > 0 ? `Sudah diterima ${fnum(l.qty_received)} — qty tidak boleh lebih kecil, baris tidak bisa dihapus` : '' }));
@@ -521,6 +522,8 @@ async function viewNewPO(editId) {
   } else add();
   calc();
   $('#add').onclick = () => add(); $('#ppn').addEventListener('input', calc); fillProjects();
+  sb.from('v_po_all').select('po_no').order('po_date', { ascending: false }).order('po_no', { ascending: false }).limit(3)
+    .then(({ data }) => { if (data?.length) $('#lastpo').textContent = 'Terakhir: ' + data.map(r => r.po_no).join(', '); });
   autocomplete($('#ven'), vendors, x => ({ main: x.name, sub: x.address || '', text: x.name }), () => {});
   $('#newv').onclick = () => vendorDialog(v => { $('#ven').value = v.name; $('#ven').dataset.id = v.id; });
   $('#f').addEventListener('submit', async e => {
@@ -529,7 +532,7 @@ async function viewNewPO(editId) {
     if (!lines.length) return toast('Isi minimal satu baris', 1);
     if (lines.some(l => !(l.qty > 0))) return toast('Qty harus lebih dari 0', 1);
     $('#save').disabled = true;
-    const { data, error } = await sb.rpc(editId ? 'update_po' : 'create_po', { ...(editId ? { p_po_id: editId } : {}), p_vendor_id: vid, p_po_date: $('#d').value, p_lines: lines, p_with_ppn: $('#ppn').checked, p_expected_date: $('#ed').value || null, p_memo: $('#memo').value.trim() || null, p_project: $('#proj').value.trim() || null });
+    const { data, error } = await sb.rpc(editId ? 'update_po' : 'create_po', { ...(editId ? { p_po_id: editId } : {}), p_vendor_id: vid, p_po_date: $('#d').value, p_lines: lines, p_with_ppn: $('#ppn').checked, p_expected_date: $('#ed').value || null, p_memo: $('#memo').value.trim() || null, p_project: $('#proj').value.trim() || null, p_po_no: $('#pono').value.trim() || null });
     $('#save').disabled = false;
     if (error) return toast('Gagal: ' + errMsg(error), 1);
     cache.proj = null; toast(editId ? 'Perubahan PO tersimpan' : 'PO tersimpan'); location.hash = '#po-' + data;
