@@ -6,7 +6,7 @@ const sb = supabase.createClient(C.url, C.key);
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const r2 = x => r2((Number(x) || 0) * 100 + Number.EPSILON * 100) / 100;
+const r2 = x => Math.round((Number(x) || 0) * 100 + Number.EPSILON * 100) / 100;
 const rp = n => (Number(n) || 0).toLocaleString('id-ID', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const num = s => { let t = String(s ?? '').trim().replace(/\s|Rp/gi, '');
   if (/^-?\d+\.\d{1,2}$/.test(t)) return Number(t);            // 1234.56 (titik desimal)
