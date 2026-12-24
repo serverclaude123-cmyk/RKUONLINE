@@ -246,7 +246,7 @@ async function viewInvoice(id) {
   const [{ data: inv, error }, { data: lines }, { data: pays }] = await Promise.all([
     sb.from('v_invoice_list').select('*').eq('id', id).single(),
     sb.from('sales_invoice_line').select('description,qty,price,amount,no_ppn,item:item_id(sku)').eq('invoice_id', id).order('id'),
-    sb.from('payment_apply').select('amount,payment:payment_id(pay_date,ref_no,bank:bank_acc_id(full_name))').eq('invoice_id', id)]);
+    sb.from('payment_apply').select('amount,payment:payment_id(id,pay_date,ref_no,bank:bank_acc_id(full_name))').eq('invoice_id', id)]);
   if (error) return toast(errMsg(error), 1);
   const { data: c } = await sb.from('contact').select('name,address,npwp').eq('id', inv.customer_id).single();
   app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button>
@@ -269,8 +269,12 @@ async function viewInvoice(id) {
   <div><span>PPN</span><span class="num">${rp(inv.ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(inv.total)}</span></div>
   <div><span>Sudah dibayar</span><span class="num">${rp(inv.paid)}</span></div><div><b>Sisa tagihan</b><b class="num">Rp ${rp(inv.balance)}</b></div></div>
   ${inv.memo ? `<p class="muted">Catatan: ${esc(inv.memo)}</p>` : ''}
-  ${(pays || []).length ? `<h2 class="no-print">Pembayaran</h2><table class="no-print"><tbody>${pays.map(p => `<tr><td>${fdate(p.payment?.pay_date)}</td><td>${esc(p.payment?.bank?.full_name || '')}</td><td>${esc(p.payment?.ref_no || '')}</td><td class="num">${rp(p.amount)}</td></tr>`).join('')}</tbody></table>` : ''}
+  ${(pays || []).length ? `<h2 class="no-print">Pembayaran</h2><table class="no-print"><tbody>${pays.map(p => `<tr><td>${fdate(p.payment?.pay_date)}</td><td>${esc(p.payment?.bank?.full_name || '')}</td><td>${esc(p.payment?.ref_no || '')}</td><td class="num">${rp(p.amount)}</td><td>${can('finance') ? `<button class="danger vp" data-p="${p.payment?.id}">Batalkan</button>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}
   </div>`;
+  app.querySelectorAll('.vp').forEach(btn => btn.onclick = async () => {
+    const r = prompt('Batalkan seluruh pembayaran ini (semua alokasinya dikembalikan)? Tulis alasan:'); if (!r) return;
+    const { error } = await sb.rpc('void_payment', { p_payment_id: +btn.dataset.p, p_reason: r }); if (error) return toast(errMsg(error), 1);
+    toast('Pembayaran dibatalkan — silakan input ulang'); viewInvoice(id); });
   $('#void')?.addEventListener('click', async () => {
     const box = document.createElement('div'); box.className = 'card no-print'; box.style.marginTop = '12px';
     box.innerHTML = `<form id="vf" class="bar"><label style="flex:1">Alasan pembatalan<input id="vr" required></label><button class="danger">Batalkan invoice ini</button></form>`;
@@ -289,30 +293,42 @@ async function viewPayment(customerId) {
   <label>Customer<div class="ac"><input id="cust" placeholder="ketik min. 2 huruf" required style="width:100%"></div></label>
   <label>Masuk ke rekening<select id="bank" required><option value="">— pilih —</option>${bk.map(b => `<option value="${b.id}">${esc(b.full_name)}</option>`).join('')}</select></label>
   <label>Tanggal terima<input id="d" type="date" value="${today()}" required></label>
-  <label>Jumlah diterima (Rp)<input id="amt" inputmode="numeric" required></label>
+  <label>Jumlah diterima (Rp)<input id="amt" inputmode="numeric" placeholder="otomatis = total invoice yang dicentang"></label>
   <label>No. referensi / bukti transfer<input id="ref"></label><label>Catatan<input id="memo"></label></div>
-  <h2>Alokasi ke invoice</h2><p class="muted" style="margin-top:0">Diisi otomatis dari invoice terlama. Sisa yang tidak dialokasikan dicatat sebagai uang muka customer.</p>
-  <div class="scroll"><table><thead><tr><th>No. invoice</th><th>Tanggal</th><th>Jatuh tempo</th><th class="num">Sisa</th><th class="num">Dibayar</th></tr></thead><tbody id="ol"><tr><td colspan="5" class="muted">Pilih customer</td></tr></tbody></table></div>
+  <h2>Pilih invoice yang dibayar</h2><p class="muted" style="margin-top:0"><b>Centang invoice yang dibayar customer</b> (bisa dicari per no. invoice / PO). Jumlah per invoice bisa diubah untuk bayar sebagian. Kelebihan dicatat sebagai uang muka customer.</p>
+  <div class="bar"><input id="fq" type="search" placeholder="cari no. invoice / no. PO" style="flex:1"><button type="button" id="oldest">Isi otomatis dari terlama</button><button type="button" id="clr">Kosongkan</button></div>
+  <div class="scroll"><table><thead><tr><th></th><th>No. invoice</th><th>No. PO</th><th>Tanggal</th><th>Jatuh tempo</th><th class="num">Sisa</th><th class="num">Dibayar</th></tr></thead><tbody id="ol"><tr><td colspan="7" class="muted">Pilih customer</td></tr></tbody></table></div>
   <div class="tot" id="tot"></div><p class="right"><button class="pri" id="save">Simpan pembayaran</button></p></form>`;
-  let open = [];
+  let open = [], amtManual = false;
+  const rows = () => [...document.querySelectorAll('#ol tr[data-i]')];
   const loadOpen = async cid => {
-    const { data, error } = await sb.from('v_invoice_list').select('id,inv_no,inv_date,due_date,balance,from_qb').eq('customer_id', cid).eq('status', 'open').order('due_date');
+    const { data, error } = await sb.from('v_invoice_list').select('id,inv_no,inv_date,due_date,balance,from_qb,po_customer').eq('customer_id', cid).eq('status', 'open').order('due_date');
     if (error) return toast(errMsg(error), 1); open = data;
-    $('#ol').innerHTML = open.map((r, i) => `<tr><td>${esc(r.inv_no)}${r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.inv_date)}</td><td>${fdate(r.due_date)}</td><td class="num">${rp(r.balance)}</td><td><input class="al num" data-i="${i}" inputmode="numeric" value="0" style="width:150px"></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Tidak ada invoice terbuka — pembayaran akan dicatat sebagai uang muka.</td></tr>';
-    auto();
+    $('#ol').innerHTML = open.map((r, i) => `<tr data-i="${i}"><td><input type="checkbox" class="ck" style="min-height:auto"></td><td>${esc(r.inv_no)}${r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${esc(r.po_customer || '')}</td><td>${fdate(r.inv_date)}</td><td>${fdate(r.due_date)}</td><td class="num">${rp(r.balance)}</td><td><input class="al num" inputmode="numeric" value="0" style="width:150px"></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Tidak ada invoice terbuka — pembayaran akan dicatat sebagai uang muka.</td></tr>';
+    tot();
   };
-  const auto = () => { let left = num($('#amt').value); document.querySelectorAll('.al').forEach(inp => { const b = Number(open[inp.dataset.i].balance), a = Math.max(0, Math.min(b, left)); inp.value = rp(a); left -= a; }); tot(); };
-  const tot = () => { const amt = num($('#amt').value), al = [...document.querySelectorAll('.al')].reduce((s, i) => s + num(i.value), 0);
-    $('#tot').innerHTML = `<div><span>Diterima</span><span class="num">${rp(amt)}</span></div><div><span>Dialokasikan</span><span class="num">${rp(al)}</span></div><div class="g"><span>Uang muka (sisa)</span><span class="num" style="color:${amt - al < 0 ? 'var(--bad)' : 'inherit'}">${rp(amt - al)}</span></div>`; };
-  $('#amt').addEventListener('input', auto); $('#ol').addEventListener('input', tot);
+  const tot = () => { const al = rows().reduce((s, r) => s + num($('.al', r).value), 0);
+    if (!amtManual) $('#amt').value = al ? rp(al) : '';
+    const amt = num($('#amt').value);
+    rows().forEach(r => r.style.background = num($('.al', r).value) > 0 ? 'var(--pri2)' : '');
+    $('#tot').innerHTML = `<div><span>Invoice dipilih</span><span class="num">${rows().filter(r => num($('.al', r).value) > 0).length}</span></div><div><span>Dialokasikan</span><span class="num">${rp(al)}</span></div><div><span>Diterima</span><span class="num">${rp(amt)}</span></div><div class="g"><span>Uang muka (sisa)</span><span class="num" style="color:${amt - al < 0 ? 'var(--bad)' : 'inherit'}">${rp(amt - al)}</span></div>`; };
+  $('#ol').addEventListener('change', e => { if (!e.target.classList.contains('ck')) return; const r = e.target.closest('tr'); $('.al', r).value = e.target.checked ? rp(open[r.dataset.i].balance) : '0'; tot(); });
+  $('#ol').addEventListener('input', e => { if (e.target.classList.contains('al')) { const r = e.target.closest('tr'); $('.ck', r).checked = num(e.target.value) > 0; } tot(); });
+  $('#amt').addEventListener('input', () => { amtManual = !!$('#amt').value.trim(); tot(); });
+  $('#fq').addEventListener('input', () => { const q = $('#fq').value.trim().toLowerCase(); rows().forEach(r => { const o = open[r.dataset.i]; r.hidden = q && !`${o.inv_no || ''} ${o.po_customer || ''}`.toLowerCase().includes(q); }); });
+  $('#oldest').onclick = () => { let left = num($('#amt').value); if (!(left > 0)) return toast('Isi dulu jumlah diterima', 1); amtManual = true;
+    rows().forEach(r => { const b = Number(open[r.dataset.i].balance), a = Math.max(0, Math.min(b, left)); $('.al', r).value = rp(a); $('.ck', r).checked = a > 0; left -= a; }); tot(); };
+  $('#clr').onclick = () => { rows().forEach(r => { $('.al', r).value = '0'; $('.ck', r).checked = false; }); tot(); };
   autocomplete($('#cust'), customers, x => ({ main: x.name, sub: x.address || '', text: x.name }), x => loadOpen(x.id));
   if (customerId) { const c = (await customers()).find(x => x.id === customerId); if (c) { $('#cust').value = c.name; $('#cust').dataset.id = c.id; loadOpen(c.id); } }
   $('#f').addEventListener('submit', async e => {
     e.preventDefault();
     const cid = +$('#cust').dataset.id; if (!cid) return toast('Pilih customer dari daftar', 1);
-    const amt = num($('#amt').value); if (!(amt > 0)) return toast('Isi jumlah diterima', 1);
-    const applies = [...document.querySelectorAll('.al')].map(i => ({ invoice_id: open[i.dataset.i].id, amount: num(i.value) })).filter(a => a.amount > 0);
-    if (applies.reduce((s, a) => s + a.amount, 0) > amt) return toast('Alokasi melebihi jumlah diterima', 1);
+    const amt = num($('#amt').value); if (!(amt > 0)) return toast('Centang invoice yang dibayar atau isi jumlah diterima', 1);
+    const sel = rows().map(r => ({ invoice_id: open[r.dataset.i].id, amount: num($('.al', r).value), no: open[r.dataset.i].inv_no })).filter(a => a.amount > 0);
+    if (sel.reduce((s, a) => s + a.amount, 0) > amt) return toast('Alokasi melebihi jumlah diterima', 1);
+    if (!confirm(`Terima Rp ${rp(amt)} untuk:\n${sel.map(a => `• ${a.no}: Rp ${rp(a.amount)}`).join('\n') || '(uang muka, tanpa invoice)'}\n\nLanjutkan?`)) return;
+    const applies = sel.map(({ no, ...a }) => a);
     $('#save').disabled = true;
     const { error } = await sb.rpc('receive_payment', { p_customer_id: cid, p_bank_acc_id: +$('#bank').value, p_pay_date: $('#d').value, p_amount: amt, p_applies: applies, p_ref_no: $('#ref').value.trim() || null, p_memo: $('#memo').value.trim() || null });
     $('#save').disabled = false;
@@ -628,7 +644,7 @@ async function viewBill(id) {
   const [{ data: b, error }, { data: lines }, { data: pays }] = await Promise.all([
     sb.from('v_bill_list').select('*').eq('id', id).single(),
     sb.from('purchase_bill_line').select('description,qty,price,amount,item:item_id(sku),acc:account_id(full_name)').eq('bill_id', id).order('id'),
-    sb.from('payment_apply').select('amount,payment:payment_id(pay_date,ref_no,bank:bank_acc_id(full_name))').eq('bill_id', id)]);
+    sb.from('payment_apply').select('amount,payment:payment_id(id,pay_date,ref_no,memo,amount,bank:bank_acc_id(full_name))').eq('bill_id', id)]);
   if (error) return toast(errMsg(error), 1);
   app.innerHTML = `<div class="bar"><button onclick="history.back()">← Kembali</button>${b.status === 'open' && isPay() ? `<a class="btn pri" href="#bayar-vendor-v${b.vendor_id}">Bayar bill ini</a>` : ''}</div>
   <div class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
@@ -640,7 +656,13 @@ async function viewBill(id) {
   <div class="tot" style="margin-top:12px">${Number(b.subtotal) ? `<div><span>Subtotal</span><span class="num">${rp(b.subtotal)}</span></div><div><span>PPN masukan</span><span class="num">${rp(b.ppn)}</span></div>` : ''}<div class="g"><span>Total</span><span class="num">Rp ${rp(b.total)}</span></div>
   <div><span>Sudah dibayar</span><span class="num">${rp(b.paid)}</span></div><div><b>Sisa hutang</b><b class="num">Rp ${rp(b.balance)}</b></div></div>
   ${b.memo ? `<p class="muted">Catatan: ${esc(b.memo)}</p>` : ''}
-  ${(pays || []).length ? `<h2>Pembayaran</h2><table><tbody>${pays.map(p => `<tr><td>${fdate(p.payment?.pay_date)}</td><td>${esc(p.payment?.bank?.full_name || '')}</td><td>${esc(p.payment?.ref_no || '')}</td><td class="num">${rp(p.amount)}</td></tr>`).join('')}</tbody></table>` : ''}</div>`;
+  ${(pays || []).length ? `<h2>Pembayaran</h2><table><thead><tr><th>Tanggal</th><th>Rekening</th><th>Ref / catatan</th><th class="num">Ke bill ini</th><th class="num">Total transfer</th><th></th></tr></thead><tbody>${pays.map(p => `<tr><td>${fdate(p.payment?.pay_date)}</td><td>${esc(p.payment?.bank?.full_name || '')}</td><td>${esc([p.payment?.ref_no, p.payment?.memo].filter(Boolean).join(' · '))}</td><td class="num">${rp(p.amount)}</td><td class="num">${rp(p.payment?.amount)}</td><td>${isPay() ? `<button class="danger vp" data-p="${p.payment?.id}">Batalkan</button>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}</div>`;
+  app.querySelectorAll('.vp').forEach(btn => btn.onclick = async () => {
+    const { data: al } = await sb.from('payment_apply').select('amount,bill:bill_id(bill_no)').eq('payment_id', +btn.dataset.p);
+    const r = prompt(`Batalkan seluruh pembayaran ini? Alokasinya dikembalikan:\n${(al || []).map(a => `• ${a.bill?.bill_no || '-'}: Rp ${rp(a.amount)}`).join('\n')}\n\nTulis alasan:`);
+    if (!r) return;
+    const { error } = await sb.rpc('void_payment', { p_payment_id: +btn.dataset.p, p_reason: r }); if (error) return toast(errMsg(error), 1);
+    toast('Pembayaran dibatalkan — silakan input ulang'); viewBill(id); });
 }
 
 // ---------- bayar vendor ----------
@@ -651,32 +673,42 @@ async function viewPayVendor(vendorId) {
   <label>Vendor<div class="ac"><input id="ven" placeholder="ketik min. 2 huruf" required style="width:100%"></div></label>
   <label>Dibayar dari rekening<select id="bank" required><option value="">— pilih —</option>${bk.map(b => `<option value="${b.id}">${esc(b.full_name)}</option>`).join('')}</select></label>
   <label>Tanggal bayar<input id="d" type="date" value="${today()}" required></label>
-  <label>Jumlah dibayar (Rp)<input id="amt" inputmode="numeric" required></label>
+  <label>Jumlah ditransfer (Rp)<input id="amt" inputmode="numeric" placeholder="otomatis = total bill yang dicentang"></label>
   <label>No. referensi / bukti transfer<input id="ref"></label><label>Catatan<input id="memo"></label></div>
-  <h2>Alokasi ke bill</h2><p class="muted" style="margin-top:0">Diisi otomatis dari bill jatuh tempo terlama. Kelebihan bayar dicatat sebagai uang muka ke vendor.</p>
-  <div class="scroll"><table><thead><tr><th>No. bill</th><th>Tanggal</th><th>Jatuh tempo</th><th class="num">Sisa</th><th class="num">Dibayar</th></tr></thead><tbody id="ol"><tr><td colspan="5" class="muted">Pilih vendor</td></tr></tbody></table></div>
+  <h2>Pilih bill yang dibayar</h2><p class="muted" style="margin-top:0"><b>Centang bill yang dibayar</b> (bisa dicari per no. bill / no. PO). Jumlah per bill bisa diubah untuk bayar sebagian. Kelebihan dicatat sebagai uang muka ke vendor.</p>
+  <div class="bar"><input id="fq" type="search" placeholder="cari no. bill / no. PO" style="flex:1"><button type="button" id="oldest">Isi otomatis dari terlama</button><button type="button" id="clr">Kosongkan</button></div>
+  <div class="scroll"><table><thead><tr><th></th><th>No. bill</th><th>No. PO</th><th>Tanggal</th><th>Jatuh tempo</th><th class="num">Sisa</th><th class="num">Dibayar</th></tr></thead><tbody id="ol"><tr><td colspan="7" class="muted">Pilih vendor</td></tr></tbody></table></div>
   <div class="tot" id="tot"></div><p class="right"><button class="pri" id="save">Simpan pembayaran</button></p></form>`;
-  let open = [];
+  let open = [], amtManual = false;
+  const rows = () => [...document.querySelectorAll('#ol tr[data-i]')];
   const loadOpen = async vid => {
-    const { data, error } = await sb.from('v_bill_list').select('id,bill_no,bill_date,due_date,balance,from_qb').eq('vendor_id', vid).eq('status', 'open').order('due_date');
+    const { data, error } = await sb.from('v_bill_list').select('id,bill_no,bill_date,due_date,balance,from_qb,po_no').eq('vendor_id', vid).eq('status', 'open').order('due_date');
     if (error) return toast(errMsg(error), 1); open = data;
-    $('#ol').innerHTML = open.map((r, i) => `<tr><td>${esc(r.bill_no || '(tanpa no.)')}${r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.bill_date)}</td><td>${fdate(r.due_date)}</td><td class="num">${rp(r.balance)}</td><td><input class="al num" data-i="${i}" inputmode="numeric" value="0" style="width:150px"></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Tidak ada bill terbuka — pembayaran dicatat sebagai uang muka.</td></tr>';
-    if (!num($('#amt').value) && open.length) $('#amt').value = rp(open.reduce((s, r) => s + Number(r.balance), 0));
-    auto();
+    $('#ol').innerHTML = open.map((r, i) => `<tr data-i="${i}"><td><input type="checkbox" class="ck" style="min-height:auto"></td><td>${esc(r.bill_no || '(tanpa no.)')}${r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${esc(r.po_no || '')}</td><td>${fdate(r.bill_date)}</td><td>${fdate(r.due_date)}</td><td class="num">${rp(r.balance)}</td><td><input class="al num" inputmode="numeric" value="0" style="width:150px"></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Tidak ada bill terbuka — pembayaran dicatat sebagai uang muka.</td></tr>';
+    tot();
   };
-  const auto = () => { let left = num($('#amt').value); document.querySelectorAll('.al').forEach(inp => { const b = Number(open[inp.dataset.i].balance), a = Math.max(0, Math.min(b, left)); inp.value = rp(a); left -= a; }); tot(); };
-  const tot = () => { const amt = num($('#amt').value), al = [...document.querySelectorAll('.al')].reduce((s, i) => s + num(i.value), 0);
-    $('#tot').innerHTML = `<div><span>Dibayar</span><span class="num">${rp(amt)}</span></div><div><span>Dialokasikan</span><span class="num">${rp(al)}</span></div><div class="g"><span>Uang muka (sisa)</span><span class="num" style="color:${amt - al < 0 ? 'var(--bad)' : 'inherit'}">${rp(amt - al)}</span></div>`; };
-  $('#amt').addEventListener('input', auto); $('#ol').addEventListener('input', tot);
+  const tot = () => { const al = rows().reduce((s, r) => s + num($('.al', r).value), 0);
+    if (!amtManual) $('#amt').value = al ? rp(al) : '';
+    const amt = num($('#amt').value);
+    rows().forEach(r => r.style.background = num($('.al', r).value) > 0 ? 'var(--pri2)' : '');
+    $('#tot').innerHTML = `<div><span>Bill dipilih</span><span class="num">${rows().filter(r => num($('.al', r).value) > 0).length}</span></div><div><span>Dialokasikan</span><span class="num">${rp(al)}</span></div><div><span>Ditransfer</span><span class="num">${rp(amt)}</span></div><div class="g"><span>Uang muka (sisa)</span><span class="num" style="color:${amt - al < 0 ? 'var(--bad)' : 'inherit'}">${rp(amt - al)}</span></div>`; };
+  $('#ol').addEventListener('change', e => { if (!e.target.classList.contains('ck')) return; const r = e.target.closest('tr'); $('.al', r).value = e.target.checked ? rp(open[r.dataset.i].balance) : '0'; tot(); });
+  $('#ol').addEventListener('input', e => { if (e.target.classList.contains('al')) { const r = e.target.closest('tr'); $('.ck', r).checked = num(e.target.value) > 0; } tot(); });
+  $('#amt').addEventListener('input', () => { amtManual = !!$('#amt').value.trim(); tot(); });
+  $('#fq').addEventListener('input', () => { const q = $('#fq').value.trim().toLowerCase(); rows().forEach(r => { const o = open[r.dataset.i]; r.hidden = q && !`${o.bill_no || ''} ${o.po_no || ''}`.toLowerCase().includes(q); }); });
+  $('#oldest').onclick = () => { let left = num($('#amt').value); if (!(left > 0)) return toast('Isi dulu jumlah ditransfer', 1); amtManual = true;
+    rows().forEach(r => { const b = Number(open[r.dataset.i].balance), a = Math.max(0, Math.min(b, left)); $('.al', r).value = rp(a); $('.ck', r).checked = a > 0; left -= a; }); tot(); };
+  $('#clr').onclick = () => { rows().forEach(r => { $('.al', r).value = '0'; $('.ck', r).checked = false; }); tot(); };
   autocomplete($('#ven'), vendors, x => ({ main: x.name, sub: x.address || '', text: x.name }), x => loadOpen(x.id));
   if (vendorId) { const v = (await vendors()).find(x => x.id === vendorId); if (v) { $('#ven').value = v.name; $('#ven').dataset.id = v.id; loadOpen(v.id); } }
   $('#f').addEventListener('submit', async e => {
     e.preventDefault(); const vid = +$('#ven').dataset.id; if (!vid) return toast('Pilih vendor dari daftar', 1);
-    const amt = num($('#amt').value); if (!(amt > 0)) return toast('Isi jumlah dibayar', 1);
-    const applies = [...document.querySelectorAll('.al')].map(i => ({ bill_id: open[i.dataset.i].id, amount: num(i.value) })).filter(a => a.amount > 0);
-    if (applies.reduce((s, a) => s + a.amount, 0) > amt) return toast('Alokasi melebihi jumlah dibayar', 1);
+    const amt = num($('#amt').value); if (!(amt > 0)) return toast('Centang bill yang dibayar atau isi jumlah ditransfer', 1);
+    const applies = rows().map(r => ({ bill_id: open[r.dataset.i].id, amount: num($('.al', r).value), no: open[r.dataset.i].bill_no })).filter(a => a.amount > 0);
+    if (applies.reduce((s, a) => s + a.amount, 0) > amt) return toast('Alokasi melebihi jumlah ditransfer', 1);
+    if (!confirm(`Bayar Rp ${rp(amt)} untuk:\n${applies.map(a => `• ${a.no || '(tanpa no.)'}: Rp ${rp(a.amount)}`).join('\n') || '(uang muka, tanpa bill)'}\n\nLanjutkan?`)) return;
     $('#save').disabled = true;
-    const { error } = await sb.rpc('pay_vendor', { p_vendor_id: vid, p_bank_acc_id: +$('#bank').value, p_pay_date: $('#d').value, p_amount: amt, p_applies: applies, p_ref_no: $('#ref').value.trim() || null, p_memo: $('#memo').value.trim() || null });
+    const { error } = await sb.rpc('pay_vendor', { p_vendor_id: vid, p_bank_acc_id: +$('#bank').value, p_pay_date: $('#d').value, p_amount: amt, p_applies: applies.map(({ no, ...a }) => a), p_ref_no: $('#ref').value.trim() || null, p_memo: $('#memo').value.trim() || null });
     $('#save').disabled = false;
     if (error) return toast('Gagal: ' + errMsg(error), 1);
     toast('Pembayaran vendor tersimpan'); location.hash = '#bill-v' + vid;
