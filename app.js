@@ -6,8 +6,11 @@ const sb = supabase.createClient(C.url, C.key);
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const rp = n => (Number(n) || 0).toLocaleString('id-ID', {maximumFractionDigits: 0});
-const num = s => { const t = String(s ?? '').replace(/\./g, '').replace(',', '.').replace(/[^\d.-]/g, ''); return t === '' ? 0 : Number(t); };
+const r2 = x => r2((Number(x) || 0) * 100 + Number.EPSILON * 100) / 100;
+const rp = n => (Number(n) || 0).toLocaleString('id-ID', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const num = s => { let t = String(s ?? '').trim().replace(/\s|Rp/gi, '');
+  if (/^-?\d+\.\d{1,2}$/.test(t)) return Number(t);            // 1234.56 (titik desimal)
+  t = t.replace(/\./g, '').replace(',', '.').replace(/[^\d.-]/g, ''); return t === '' ? 0 : Number(t); };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 const addDays = (s, n) => { const [y,m,d] = s.split('-').map(Number); const t = new Date(y, m-1, d+n); return `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`; };
 const fdate = s => { if (!s) return ''; const [y,m,d] = s.split('-'); return `${d}/${m}/${y}`; };
@@ -184,8 +187,8 @@ async function viewNewInvoice(editId, fromPo) {
     tr.addEventListener('input', calc);
   };
   const calc = () => {
-    let sub = 0, tax = 0; [...tb.querySelectorAll(':scope > tr.ln')].forEach(r => { const a = Math.round(num($('.q', r).value.replace('.', ',')) * num($('.p', r).value)); $('.am', r).textContent = rp(a); sub += a; if (!$('.np', r).checked) tax += a; });
-    const disc = num($('#disc').value), base = sub - disc, ppn = $('#ppn').checked ? Math.round((tax - (sub > 0 ? disc * tax / sub : 0)) * 0.11) : 0;
+    let sub = 0, tax = 0; [...tb.querySelectorAll(':scope > tr.ln')].forEach(r => { const a = r2(num($('.q', r).value.replace('.', ',')) * num($('.p', r).value)); $('.am', r).textContent = rp(a); sub += a; if (!$('.np', r).checked) tax += a; });
+    const disc = num($('#disc').value), base = sub - disc, ppn = $('#ppn').checked ? r2((tax - (sub > 0 ? disc * tax / sub : 0)) * 0.11) : 0;
     $('#tot').innerHTML = (tax < sub ? `<div class="muted"><span>Tanpa PPN</span><span class="num">${rp(sub - tax)}</span></div>` : '') + `<div><span>Subtotal</span><span class="num">${rp(sub)}</span></div><div><span>Diskon</span><span class="num">-${rp(disc)}</span></div><div><span>PPN 11%</span><span class="num">${rp(ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(base + ppn)}</span></div>`;
   };
   if (editId) {
@@ -199,7 +202,7 @@ async function viewNewInvoice(editId, fromPo) {
     const c = (await customers()).find(x => x.id === inv.customer_id);
     $('#ttl').textContent = 'Edit invoice ' + inv.inv_no; $('#invno').value = inv.inv_no; if (inv.qb_txn_id) $('#invno').disabled = true;
     $('#cust').value = c ? c.name : ''; $('#cust').dataset.id = inv.customer_id;
-    $('#d').value = inv.inv_date; $('#terms').value = Math.round((new Date(inv.due_date) - new Date(inv.inv_date)) / 864e5);
+    $('#d').value = inv.inv_date; $('#terms').value = r2((new Date(inv.due_date) - new Date(inv.inv_date)) / 864e5);
     $('#po').value = inv.po_customer || ''; $('#proj').value = inv.project_name || ''; $('#sales').value = inv.sales_name || ''; $('#memo').value = (inv.memo || ''); $('#disc').value = rp(inv.discount); $('#ppn').checked = Number(inv.ppn_rate) > 0;
     (ls || []).filter(l => !l.is_component).forEach(l => addLine({ ...l, sku: l.item?.sku, components: ls.filter(c => c.parent_id === l.id).map(c => ({ ...c, sku: c.item?.sku })) }));
     $('#save').textContent = 'Simpan perubahan';
@@ -241,7 +244,7 @@ async function viewNewInvoice(editId, fromPo) {
     if (!lines.length) return toast('Isi minimal satu baris', 1);
     if (lines.some(l => !(l.qty > 0))) return toast('Qty harus lebih dari 0', 1);
     if (lines.some(l => !l.item_id && !l.description)) return toast('Baris jasa harus ada deskripsi', 1);
-    if (poTotal != null) { const sub = lines.reduce((t, l) => t + Math.round(l.qty * l.price), 0), tax = lines.reduce((t, l) => t + (l.no_ppn ? 0 : Math.round(l.qty * l.price)), 0), disc = num($('#disc').value), base = sub - disc, tot = base + ($('#ppn').checked ? Math.round((tax - (sub > 0 ? disc * tax / sub : 0)) * 0.11) : 0);
+    if (poTotal != null) { const sub = lines.reduce((t, l) => t + r2(l.qty * l.price), 0), tax = lines.reduce((t, l) => t + (l.no_ppn ? 0 : r2(l.qty * l.price)), 0), disc = num($('#disc').value), base = sub - disc, tot = base + ($('#ppn').checked ? r2((tax - (sub > 0 ? disc * tax / sub : 0)) * 0.11) : 0);
       if (Math.abs(tot - poTotal) > 1) return toast(`Total invoice Rp ${rp(tot)} tidak sama dengan PO Rp ${rp(poTotal)}. Sesuaikan dengan PO, atau perbaiki PO-nya dulu.`, 1); }
     $('#save').disabled = true;
     const d = $('#d').value;
@@ -522,7 +525,7 @@ function purchaseLines(tb, calc) {
     tb.appendChild(tr);
     const it = $('.it', tr);
     autocomplete(it, items, x => ({ main: x.sku, sub: `${x.description || ''} · stok ${rp(x.qty_on_hand)} · HPP ${rp(x.avg_cost)}`, text: x.sku + ' ' + (x.description || '') }), x => {
-      $('.ds', tr).value = x.description || x.sku; if (x.avg_cost > 0 && !num($('.p', tr).value)) $('.p', tr).value = rp(Math.round(x.avg_cost));
+      $('.ds', tr).value = x.description || x.sku; if (x.avg_cost > 0 && !num($('.p', tr).value)) $('.p', tr).value = rp(r2(x.avg_cost));
       $('.st', tr).textContent = `Stok sekarang: ${rp(x.qty_on_hand)}`; calc(); });
     if (pre.item_id) { it.dataset.id = pre.item_id; it.value = pre.sku || ''; }
     if (pre.description) $('.ds', tr).value = pre.description;
@@ -534,7 +537,7 @@ function purchaseLines(tb, calc) {
   };
 }
 const readLines = tb => [...tb.rows].map(r => ({ item_id: $('.it', r).dataset.id ? +$('.it', r).dataset.id : null, description: $('.ds', r).value.trim(), qty: num($('.q', r).value.replace('.', ',')), price: num($('.p', r).value), po_line_id: r.dataset.pol ? +r.dataset.pol : null })).filter(l => l.item_id || l.description);
-const sumLines = tb => [...tb.rows].reduce((s, r) => { const a = Math.round(num($('.q', r).value.replace('.', ',')) * num($('.p', r).value)); $('.am', r).textContent = rp(a); return s + a; }, 0);
+const sumLines = tb => [...tb.rows].reduce((s, r) => { const a = r2(num($('.q', r).value.replace('.', ',')) * num($('.p', r).value)); $('.am', r).textContent = rp(a); return s + a; }, 0);
 
 // ---------- PO baru ----------
 async function viewNewPO(editId) {
@@ -551,7 +554,7 @@ async function viewNewPO(editId) {
   <div class="grid2"><label><span><input type="checkbox" id="ppn" checked style="min-height:auto"> Harga belum termasuk PPN 11%</span></label><div class="tot" id="tot"></div></div>
   <p class="right"><button class="pri" id="save">Simpan PO</button></p></form><div id="dlg"></div>`;
   const tb = $('#ln');
-  const calc = () => { const s = sumLines(tb), p = $('#ppn').checked ? Math.round(s * 0.11) : 0;
+  const calc = () => { const s = sumLines(tb), p = $('#ppn').checked ? r2(s * 0.11) : 0;
     $('#tot').innerHTML = `<div><span>Subtotal</span><span class="num">${rp(s)}</span></div><div><span>PPN 11%</span><span class="num">${rp(p)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(s + p)}</span></div>`; };
   const add = purchaseLines(tb, calc);
   if (editId) {
@@ -593,7 +596,7 @@ async function viewPO(id) {
     sb.from('v_bill_list').select('id,bill_no,bill_date,total,status').eq('po_id', id)]);
   if (error) return toast(errMsg(error), 1);
   const { data: v } = await sb.from('contact').select('name,address,npwp,phone').eq('id', po.vendor_id).single();
-  const sub = (lines || []).reduce((s, l) => s + Math.round(l.qty * l.price), 0), ppn = po.with_ppn ? Math.round(sub * 0.11) : 0;
+  const sub = (lines || []).reduce((s, l) => s + r2(l.qty * l.price), 0), ppn = po.with_ppn ? r2(sub * 0.11) : 0;
   const act = ['open', 'partial'].includes(po.status);
   app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button>
   ${act && isBuy() ? `<a class="btn pri" href="#bill-baru-po${id}">Barang datang / catat bill</a>` : ''}<button onclick="window.print()">Cetak</button>
@@ -633,7 +636,7 @@ async function viewNewBill(poId) {
   <div class="grid2"><label><span><input type="checkbox" id="ppn" checked style="min-height:auto"> Ada PPN masukan 11% (faktur pajak)</span></label><div class="tot" id="tot"></div></div>
   <p class="right"><button class="pri" id="save">Simpan bill</button></p></form><div id="dlg"></div>`;
   const tb = $('#ln'), ex = $('#ex');
-  const calc = () => { const s = sumLines(tb) + [...ex.rows].reduce((t, r) => t + num($('.xa', r).value), 0), p = $('#ppn').checked ? Math.round(s * 0.11) : 0;
+  const calc = () => { const s = sumLines(tb) + [...ex.rows].reduce((t, r) => t + num($('.xa', r).value), 0), p = $('#ppn').checked ? r2(s * 0.11) : 0;
     $('#tot').innerHTML = `<div><span>Subtotal</span><span class="num">${rp(s)}</span></div><div><span>PPN masukan 11%</span><span class="num">${rp(p)}</span></div><div class="g"><span>Total hutang</span><span class="num">Rp ${rp(s + p)}</span></div>`; };
   const add = purchaseLines(tb, calc);
   const addX = () => { const tr = document.createElement('tr');
@@ -912,8 +915,8 @@ function parseEstimator(XLSX, wb) {
       const rm = col.remarks != null ? String(row[col.remarks] ?? '').trim() : '';
       out.push({ section: col.panel != null && row[col.panel] ? String(row[col.panel]).trim() : section, description: desc,
         brand: col.brand != null ? String(row[col.brand] ?? '').trim() : '', part_no: col.part != null ? String(row[col.part] ?? '').trim() : '',
-        uom: col.uom != null ? String(row[col.uom] ?? '').trim() : '', qty: Math.round(qty * 1000) / 1000,
-        price: Math.round(price), unit_cost: cost != null ? Math.round(cost) : null, remarks: rm, tbq: /\bTBQ\b/i.test(rm) || !(price > 0) });
+        uom: col.uom != null ? String(row[col.uom] ?? '').trim() : '', qty: r2(qty * 1000) / 1000,
+        price: r2(price), unit_cost: cost != null ? r2(cost) : null, remarks: rm, tbq: /\bTBQ\b/i.test(rm) || !(price > 0) });
     }
   }
   return out;
@@ -974,7 +977,7 @@ async function viewQuotationForm(editId, estId) {
     tb.appendChild(tr);
     autocomplete($('.it', tr), items, x => ({ main: x.sku, sub: `${x.description || ''} · stok ${rp(x.qty_on_hand)} · HPP ${rp(x.avg_cost)}`, text: x.sku + ' ' + (x.description || '') }), x => {
       if (!$('.ds', tr).value) $('.ds', tr).value = x.description || x.sku;
-      if (x.avg_cost > 0) $('.c', tr).value = rp(Math.round(x.avg_cost)); if (x.sales_price > 0 && !num($('.p', tr).value)) $('.p', tr).value = rp(x.sales_price); calc(); });
+      if (x.avg_cost > 0) $('.c', tr).value = rp(r2(x.avg_cost)); if (x.sales_price > 0 && !num($('.p', tr).value)) $('.p', tr).value = rp(x.sales_price); calc(); });
     $('.sec', tr).value = pre.section || ''; $('.ds', tr).value = pre.description || ''; $('.br', tr).value = pre.brand || '';
     if (pre.item_id) { $('.it', tr).dataset.id = pre.item_id; $('.it', tr).value = pre.sku || ''; }
     if (pre.qty != null) $('.q', tr).value = String(Number(pre.qty)).replace('.', ',');
@@ -985,9 +988,9 @@ async function viewQuotationForm(editId, estId) {
   };
   const calc = () => {
     let sub = 0, cost = 0;
-    [...tb.rows].forEach(r => { const q = num($('.q', r).value.replace('.', ',')), a = Math.round(q * num($('.p', r).value)), c = Math.round(q * num($('.c', r).value));
+    [...tb.rows].forEach(r => { const q = num($('.q', r).value.replace('.', ',')), a = r2(q * num($('.p', r).value)), c = r2(q * num($('.c', r).value));
       $('.am', r).textContent = rp(a); $('.mg', r).textContent = a > 0 ? fnum((a - c) / a * 100) + '%' : ''; sub += a; cost += c; });
-    const disc = num($('#disc').value), base = sub - disc, ppn = $('#ppn').checked ? Math.round(base * 0.11) : 0;
+    const disc = num($('#disc').value), base = sub - disc, ppn = $('#ppn').checked ? r2(base * 0.11) : 0;
     $('#tot').innerHTML = `<div><span>Subtotal</span><span class="num">${rp(sub)}</span></div><div><span>Diskon</span><span class="num">-${rp(disc)}</span></div><div><span>PPN 11%</span><span class="num">${rp(ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(base + ppn)}</span></div>
       <div class="muted"><span>Total HPP</span><span class="num">${rp(cost)}</span></div><div class="muted"><span>Margin</span><span class="num">${rp(base - cost)} (${base > 0 ? fnum((base - cost) / base * 100) : 0}%)</span></div>`;
   };
@@ -1022,7 +1025,7 @@ async function viewQuotationForm(editId, estId) {
         x = bySku.get(pn) || bySku.get(br + ' ' + pn); if (x) return x;
         const hit = skuList.filter(([s]) => s.endsWith(' ' + pn) || s.replace(/[\s-]/g, '') === pn.replace(/[\s-]/g, '')); return hit.length === 1 ? hit[0][1] : null; };
       rows.forEach(r => { const x = find(r);
-        if (x) { match++; r.item_id = x.id; r.sku = x.sku; if (r.unit_cost == null && x.avg_cost > 0) r.unit_cost = Math.round(x.avg_cost); }
+        if (x) { match++; r.item_id = x.id; r.sku = x.sku; if (r.unit_cost == null && x.avg_cost > 0) r.unit_cost = r2(x.avg_cost); }
         addLine(r); });
       calc(); if (asSource) srcFile = file;
       const tbq = rows.filter(r => r.tbq).length;
@@ -1130,9 +1133,9 @@ async function viewCustomerPOForm(quoId) {
   const build = () => { tb.innerHTML = ''; if (perPanel) { groups.forEach(addSec); (ls || []).filter(l => !l.section).forEach(addLine); } else (ls || []).forEach(addLine);
     $('#mode').textContent = perPanel ? 'Ubah ke rincian per komponen' : 'Ubah ke 1 baris per panel'; calc(); };
   const calc = () => { let sub = 0;
-    [...tb.rows].forEach(r => { const qy = num($('.q', r).value.replace('.', ',')), p = num($('.p', r).value), a = Math.round(qy * p); sub += a; $('.am', r).textContent = rp(a);
-      const diff = r._s ? (qy !== 1 || p !== Math.round(r._s.sum)) : (!r._q || qy !== Number(r._q.qty) || p !== Number(r._q.price)); r.style.background = diff ? '#fff6d6' : ''; });
-    const disc = num($('#disc').value), base = sub - disc, ppn = $('#ppn').checked ? Math.round(base * 0.11) : 0, tot = base + ppn;
+    [...tb.rows].forEach(r => { const qy = num($('.q', r).value.replace('.', ',')), p = num($('.p', r).value), a = r2(qy * p); sub += a; $('.am', r).textContent = rp(a);
+      const diff = r._s ? (qy !== 1 || p !== r2(r._s.sum)) : (!r._q || qy !== Number(r._q.qty) || p !== Number(r._q.price)); r.style.background = diff ? '#fff6d6' : ''; });
+    const disc = num($('#disc').value), base = sub - disc, ppn = $('#ppn').checked ? r2(base * 0.11) : 0, tot = base + ppn;
     $('#tot').innerHTML = `<div><span>Subtotal PO</span><span class="num">${rp(sub)}</span></div><div><span>PPN</span><span class="num">${rp(ppn)}</span></div><div class="g"><span>Total PO</span><span class="num">Rp ${rp(tot)}</span></div>
       <div class="muted"><span>Total penawaran</span><span class="num">Rp ${rp(q.total)}</span></div><div style="color:${tot === Number(q.total) ? 'var(--ok,green)' : 'var(--bad)'}"><span>Selisih</span><span class="num">${rp(tot - q.total)}</span></div>`; };
   build(); if (!groups.length) $('#mode').hidden = true;
