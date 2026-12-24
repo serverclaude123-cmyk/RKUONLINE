@@ -386,19 +386,29 @@ async function viewBank(accId) {
   if (!accId) return;
   const acc = bal.find(b => b.id === accId);
   $('#mut').innerHTML = `<h2>Mutasi: ${esc(acc?.full_name || '')}</h2>
-  <div class="bar"><label>Dari<input id="m1" type="date"></label><label>Sampai<input id="m2" type="date"></label></div>
-  <div class="scroll card" style="padding:0"><table><thead><tr><th>Tanggal</th><th>Jenis</th><th>Ref</th><th>Keterangan</th><th>Akun lawan</th><th class="num">Masuk</th><th class="num">Keluar</th><th class="num">Saldo</th></tr></thead><tbody id="mt"></tbody></table></div><p class="muted" id="mc"></p>`;
+  <div class="bar"><label>Dari<input id="m1" type="date"></label><label>Sampai<input id="m2" type="date"></label><label>Status periksa<select id="m3"><option value="">Semua</option><option value="0">Belum diperiksa</option><option value="1">Sudah diperiksa</option></select></label></div>
+  <div class="scroll card" style="padding:0"><table><thead><tr><th title="Ditandai akuntan sudah diperiksa">✓</th><th>Tanggal</th><th>Jenis</th><th>Ref</th><th>Keterangan</th><th>Akun lawan</th><th class="num">Masuk</th><th class="num">Keluar</th><th class="num">Saldo</th></tr></thead><tbody id="mt"></tbody></table></div><p class="muted" id="mc"></p>`;
   const QBT = { 'Deposit': 'Setoran', 'Check': 'Cek/keluar', 'Bill Pmt -Check': 'Bayar vendor', 'Transfer': 'Transfer' };
   const SRC = { OPENING: 'Saldo awal', PAYMENT_IN: 'Terima bayar', PAYMENT_OUT: 'Bayar vendor', BANK: 'Masuk/keluar lain', TRANSFER: 'Transfer', MANUAL: 'Jurnal' };
   const load = async () => {
     let q = sb.from('v_bank_mutation_full').select('*').eq('account_id', accId).order('jdate', { ascending: false }).order('part', { ascending: false }).order('ord', { ascending: false }).limit(300);
     if ($('#m1').value) q = q.gte('jdate', $('#m1').value);
     if ($('#m2').value) q = q.lte('jdate', $('#m2').value);
+    if ($('#m3').value) q = q.eq('checked', $('#m3').value === '1');
     const { data, error } = await q; if (error) return toast(errMsg(error), 1);
-    $('#mt').innerHTML = data.map(r => `<tr><td>${fdate(r.jdate)}</td><td>${r.source === 'QB' ? esc(QBT[r.txn_type] || r.txn_type || '') + ' <span class="pill p-void">QB</span>' : esc(SRC[r.source] || r.source)}</td><td>${esc(r.ref_no || '')}</td><td>${esc([r.contact, r.memo].filter(Boolean).join(' · '))}</td><td>${esc(r.source === 'OPENING' ? 'Saldo per 16/12/2026 dari QuickBooks' : (r.lawan || ''))}</td><td class="num">${Number(r.masuk) ? rp(r.masuk) : ''}</td><td class="num">${Number(r.keluar) ? rp(r.keluar) : ''}</td><td class="num">${rp(r.saldo_berjalan)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Belum ada mutasi</td></tr>';
-    $('#mc').textContent = data.length >= 300 ? 'Menampilkan 300 terbaru — persempit tanggal.' : `${data.length} mutasi`;
+    const ck = r => `<td style="text-align:center"><input type="checkbox" class="bck" data-p="${r.part}" data-o="${r.ord}"${r.checked ? ' checked' : ''}${isFin() ? '' : ' disabled'} title="${r.checked ? esc('Diperiksa ' + (r.checked_by_name || '') + ' · ' + new Date(r.checked_at).toLocaleString('id-ID')) : 'Belum diperiksa'}"></td>`;
+    $('#mt').innerHTML = data.map(r => `<tr${r.checked ? ' style="background:#f0faf3"' : ''}>${ck(r)}<td>${fdate(r.jdate)}</td><td>${r.source === 'QB' ? esc(QBT[r.txn_type] || r.txn_type || '') + ' <span class="pill p-void">QB</span>' : esc(SRC[r.source] || r.source)}</td><td>${esc(r.ref_no || '')}</td><td>${esc([r.contact, r.memo].filter(Boolean).join(' · '))}</td><td>${esc(r.source === 'OPENING' ? 'Saldo per 16/12/2026 dari QuickBooks' : (r.lawan || ''))}</td><td class="num">${Number(r.masuk) ? rp(r.masuk) : ''}</td><td class="num">${Number(r.keluar) ? rp(r.keluar) : ''}</td><td class="num">${rp(r.saldo_berjalan)}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">Belum ada mutasi</td></tr>';
+    const nck = data.filter(r => r.checked).length;
+    $('#mc').textContent = (data.length >= 300 ? 'Menampilkan 300 terbaru — persempit tanggal.' : `${data.length} mutasi`) + ` · ${nck} sudah diperiksa, ${data.length - nck} belum`;
   };
-  ['m1', 'm2'].forEach(i => $('#' + i).addEventListener('change', load));
+  $('#mt').addEventListener('change', async e => {
+    const c = e.target.closest('.bck'); if (!c) return;
+    const { error } = await sb.rpc('set_bank_check', { p_part: +c.dataset.p, p_ref: +c.dataset.o, p_checked: c.checked });
+    if (error) { c.checked = !c.checked; return toast(errMsg(error), 1); }
+    const tr = c.closest('tr'); tr.style.background = c.checked ? '#f0faf3' : '';
+    c.title = c.checked ? 'Diperiksa ' + (me.full_name || me.username || '') + ' · baru saja' : 'Belum diperiksa';
+  });
+  ['m1', 'm2', 'm3'].forEach(i => $('#' + i).addEventListener('change', load));
   load(); $('#mut').scrollIntoView({ behavior: 'smooth' });
 }
 
