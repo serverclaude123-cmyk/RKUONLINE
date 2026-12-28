@@ -967,7 +967,8 @@ async function viewQuotationForm(editId, estId) {
     <label>Sales<input id="sales" list="saleslist" value="${esc(can0('sales') || can0('penawaran') ? (me.full_name || me.username) : '')}"><datalist id="saleslist"></datalist></label>
   </div>
   <p style="margin:8px 0" class="bar"><button type="button" id="newc">+ Customer baru</button>
-    <label class="btn" style="cursor:pointer">📥 Impor dari Excel estimator<input type="file" id="xl" accept=".xlsx,.xls" hidden></label><span id="xlinfo" class="muted"></span></p>
+    <label class="btn" style="cursor:pointer">📥 Impor dari Excel estimator<input type="file" id="xl" accept=".xlsx,.xls" hidden></label>${editId ? '<label class="btn pri" style="cursor:pointer" title="Semua baris diganti isi file; versi lama disimpan di riwayat revisi">🔁 Upload revisi xlsx (ganti semua baris)<input type="file" id="xr" accept=".xlsx,.xls" hidden></label>' : ''}<span id="xlinfo" class="muted"></span></p>
+  ${editId ? '<p style="margin:0 0 8px"><label><span><input type="checkbox" id="newrev" style="min-height:auto"> Simpan sebagai <b>revisi baru</b> (versi sekarang disimpan di riwayat, nomor Rev naik)</span></label></p>' : ''}
   <h2>Rincian</h2>
   <div class="scroll"><table class="lines"><thead><tr><th style="min-width:120px">Panel / grup</th><th style="min-width:200px">Item stok (opsional)</th><th style="min-width:240px">Deskripsi</th><th style="min-width:90px">Merk</th><th class="num">Qty</th><th class="num">HPP/unit</th><th class="num">Harga/unit</th><th class="num">Jumlah</th><th class="num">Margin</th><th></th></tr></thead><tbody id="ln"></tbody></table></div>
   <p><button type="button" id="add">+ Baris</button></p>
@@ -1019,7 +1020,7 @@ async function viewQuotationForm(editId, estId) {
   $('#add').onclick = () => addLine(); ['ppn', 'disc'].forEach(i => $('#' + i).addEventListener('input', calc));
   autocomplete($('#cust'), customers, x => ({ main: x.name, sub: x.address || '', text: x.name + ' ' + (x.company || '') }), () => {});
   $('#newc').onclick = () => customerDialog(c => { $('#cust').value = c.name; $('#cust').dataset.id = c.id; });
-  const importFile = async (file, asSource = true) => {
+  const importFile = async (file, asSource = true, replace = false) => {
     try {
       $('#xlinfo').textContent = 'Membaca file…';
       const XLSX = await loadXLSX(); const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
@@ -1027,7 +1028,8 @@ async function viewQuotationForm(editId, estId) {
       if (!rows.length) { $('#xlinfo').textContent = ''; return toast('Tidak menemukan tabel BOM (butuh kolom Deskripsi, Qty dan Harga/Total)', 1); }
       const its = await items(), bySku = new Map(), byDesc = new Map();
       its.forEach(x => { bySku.set(x.sku.toLowerCase(), x); if (x.description) byDesc.set(x.description.toLowerCase(), x); });
-      [...tb.rows].forEach(r => { if (!$('.ds', r).value && !$('.it', r).dataset.id) r.remove(); });
+      [...tb.rows].forEach(r => { if (replace || (!$('.ds', r).value && !$('.it', r).dataset.id)) r.remove(); });
+      if (replace && $('#newrev')) $('#newrev').checked = true;
       let match = 0;
       const skuList = its.map(x => [x.sku.toLowerCase(), x]);
       const find = r => { const k = r.description.toLowerCase(), pn = (r.part_no || '').toLowerCase(), br = (r.brand || '').toLowerCase();
@@ -1039,10 +1041,15 @@ async function viewQuotationForm(editId, estId) {
         addLine(r); });
       calc(); if (asSource) srcFile = file;
       const tbq = rows.filter(r => r.tbq).length;
-      $('#xlinfo').innerHTML = `${rows.length} baris diimpor, ${match} cocok dengan item stok.` + (tbq ? ` <b style="color:var(--bad)">${tbq} baris TBQ / harga 0 (ditandai merah) — isi harganya dulu.</b>` : '');
+      $('#xlinfo').innerHTML = (replace ? `<b>Revisi dari ${esc(file.name)}:</b> ` : '') + `${rows.length} baris diimpor, ${match} cocok dengan item stok.` + (tbq ? ` <b style="color:var(--bad)">${tbq} baris TBQ / harga 0 (ditandai merah) — isi harganya dulu.</b>` : '');
     } catch (err) { $('#xlinfo').textContent = ''; toast(errMsg(err), 1); }
   };
   $('#xl').addEventListener('change', async e => { const f = e.target.files[0]; if (f) await importFile(f); e.target.value = ''; });
+  if (editId) {
+    $('#xr').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = '';
+      if (f && confirm(`Ganti SEMUA baris penawaran dengan isi "${f.name}"?\nVersi sekarang tetap tersimpan di riwayat revisi setelah Anda klik Simpan.`)) await importFile(f, true, true); });
+    if (window.__revFile) { const f = window.__revFile; window.__revFile = null; await importFile(f, true, true); }
+  }
   if (estId && !editId) {
     const { data: es, error: ee } = await sb.from('v_estimate_list').select('*').eq('id', estId).single();
     if (ee) return toast(errMsg(ee), 1);
@@ -1067,7 +1074,7 @@ async function viewQuotationForm(editId, estId) {
     try {
       const source_file = srcFile ? await uploadDoc(srcFile, 'penawaran/estimasi') : null;
       const { data, error } = await sb.rpc('save_quotation', { p_id: editId || null, p_lines: lines, p_head: { customer_id: cid, quo_date: $('#d').value, valid_until: $('#vu').value || null,
-        attn: $('#attn').value, project_name: $('#proj').value, sales_name: $('#sales').value, with_ppn: $('#ppn').checked, discount: num($('#disc').value), terms: $('#terms').value, memo: $('#memo').value, source_file, estimate_id: estimateId } });
+        attn: $('#attn').value, project_name: $('#proj').value, sales_name: $('#sales').value, with_ppn: $('#ppn').checked, discount: num($('#disc').value), terms: $('#terms').value, memo: $('#memo').value, source_file, estimate_id: estimateId, new_revision: !!$('#newrev')?.checked } });
       if (error) throw error;
       cache.proj = null; cache.sales = null; toast('Penawaran tersimpan'); location.hash = '#penawaran-' + data;
     } catch (err) { toast('Gagal: ' + errMsg(err), 1); } finally { $('#save') && ($('#save').disabled = false); }
@@ -1084,7 +1091,7 @@ async function viewQuotation(id) {
   const groups = []; (ls || []).forEach(l => { const g = l.section || ''; let x = groups.find(y => y.name === g); if (!x) groups.push(x = { name: g, rows: [] }); x.rows.push(l); });
   let no = 0;
   app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button><button onclick="window.print()">Cetak</button>${groups.some(g => g.name) ? '<button id="sumv">Tampilan ringkas per panel</button>' : ''}
-    ${open && mine ? `<a class="btn" href="#penawaran-edit-${id}">Edit</a><label class="btn" style="cursor:pointer">📎 Upload penawaran final (PDF)<input type="file" id="qf" accept=".pdf,.xlsx" hidden></label>
+    ${open && mine ? `<a class="btn" href="#penawaran-edit-${id}">Edit</a><label class="btn" style="cursor:pointer" title="Upload xlsx revisi (mis. hasil modifikasi Suhendra): semua baris diganti, versi lama masuk riwayat">🔁 Upload revisi (xlsx)<input type="file" id="qrev" accept=".xlsx,.xls" hidden></label><label class="btn" style="cursor:pointer">📎 Upload penawaran final (PDF)<input type="file" id="qf" accept=".pdf,.xlsx" hidden></label>
       ${poOk ? `<a class="btn pri" href="#po-cust-baru-${id}">PO customer masuk</a>` : ''}<button class="danger" id="lost">Tandai kalah</button>` : ''}
     ${q.po_id && poOk ? `<a class="btn pri" href="#po-cust-${q.po_id}">Lihat PO customer</a>` : ''}</div>
   <div class="card no-print" style="margin-bottom:12px"><b>Status:</b> <span class="pill p-${q.status === 'won' ? 'paid' : q.status === 'lost' ? 'void' : 'open'}">${QST[q.status]}</span>
@@ -1093,7 +1100,7 @@ async function viewQuotation(id) {
     ${qq?.memo ? `<div class="muted">Catatan internal: ${esc(qq.memo)}</div>` : ''}</div>
   <div class="card"><div class="print-only"><b style="font-size:18px">${esc(C.company)}</b></div>
   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
-    <div><h1 style="margin:0">PENAWARAN HARGA</h1><div style="font-size:18px;font-weight:600">${esc(q.quo_no)}</div></div>
+    <div><h1 style="margin:0">PENAWARAN HARGA</h1><div style="font-size:18px;font-weight:600">${esc(q.quo_no)}${q.revision ? ` Rev.${q.revision}` : ''}</div></div>
     <div><div class="muted">Kepada</div><b>${esc(c?.name)}</b>${qq?.attn ? `<div>Up. ${esc(qq.attn)}</div>` : ''}<div style="white-space:pre-line">${esc(c?.address || '')}</div></div>
     <div><div>Tanggal: <b>${fdate(q.quo_date)}</b></div>${q.valid_until ? `<div>Berlaku s/d: <b>${fdate(q.valid_until)}</b></div>` : ''}${q.project_name ? `<div>Proyek: <b>${esc(q.project_name)}</b></div>` : ''}${q.sales_name ? `<div>Sales: <b>${esc(q.sales_name)}</b></div>` : ''}</div></div>
   <div class="scroll" style="margin-top:16px" id="qfull"><table><thead><tr><th>#</th><th>Deskripsi</th><th>Merk / part no</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody>
@@ -1107,6 +1114,17 @@ async function viewQuotation(id) {
   <div class="tot" style="margin-top:12px"><div><span>Subtotal</span><span class="num">${rp(q.subtotal)}</span></div>${Number(q.discount) ? `<div><span>Diskon</span><span class="num">-${rp(q.discount)}</span></div>` : ''}<div><span>PPN</span><span class="num">${rp(q.ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(q.total)}</span></div></div>
   ${qq?.terms ? `<div style="margin-top:12px;white-space:pre-line"><b>Syarat & ketentuan</b>\n${esc(qq.terms)}</div>` : ''}</div>`;
   $('#sumv')?.addEventListener('click', () => { const f = $('#qfull'), sm = $('#qsum'); f.hidden = !f.hidden; sm.hidden = !sm.hidden; $('#sumv').textContent = sm.hidden ? 'Tampilan ringkas per panel' : 'Tampilan rincian lengkap'; });
+  $('#qrev')?.addEventListener('change', e => { const f = e.target.files[0]; if (!f) return;
+    if (!confirm(`Upload revisi "${f.name}"?\nSemua baris akan diganti isi file ini. Versi sekarang (Rev.${q.revision || 0}) disimpan di riwayat.\nAnda akan dibawa ke form untuk cek lalu Simpan.`)) { e.target.value = ''; return; }
+    window.__revFile = f; location.hash = '#penawaran-edit-' + id; });
+  sb.from('quotation_rev').select('rev,quote_file,source_file,subtotal,total,cost_total,replaced_at,lines').eq('quotation_id', id).order('rev', { ascending: false }).then(({ data: rv }) => {
+    if (!rv?.length) return;
+    const box = document.createElement('div'); box.className = 'card no-print'; box.style.marginTop = '12px';
+    box.innerHTML = `<h2 style="margin-top:0">Riwayat revisi</h2><div class="scroll"><table><thead><tr><th>Rev</th><th>Diganti</th><th class="num">Baris</th><th class="num">Total</th><th class="num">HPP</th><th>File</th></tr></thead><tbody>
+      <tr style="background:var(--pri2)"><td><b>Rev.${q.revision} (sekarang)</b></td><td></td><td class="num">${(ls || []).length}</td><td class="num">${rp(q.total)}</td><td class="num">${rp(q.cost_total)}</td><td>${q.source_file ? docLink(q.source_file, 'xlsx') : ''}${q.quote_file ? ' · ' + docLink(q.quote_file, 'final') : ''}</td></tr>
+      ${rv.map(r => `<tr><td>Rev.${r.rev}</td><td>${new Date(r.replaced_at).toLocaleString('id-ID')}</td><td class="num">${(r.lines || []).length}</td><td class="num">${rp(r.total)}</td><td class="num">${rp(r.cost_total)}</td><td>${r.source_file ? docLink(r.source_file, 'xlsx') : ''}${r.quote_file ? ' · ' + docLink(r.quote_file, 'final') : ''}</td></tr>`).join('')}</tbody></table></div>`;
+    app.appendChild(box);
+  });
   $('#qf')?.addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return;
     try { const path = await uploadDoc(f, 'penawaran/final'); const { error } = await sb.rpc('set_quotation_status', { p_id: id, p_status: 'sent', p_quote_file: path });
       if (error) throw error; toast('Penawaran final terupload, status Terkirim'); viewQuotation(id); } catch (err) { toast('Gagal: ' + errMsg(err), 1); } });
