@@ -32,8 +32,13 @@ async function banks() { return cache.banks ??= (await sb.from('account').select
 
 // ---------------- autocomplete ----------------
 function autocomplete(input, getList, render, onPick) {
-  const wrap = input.parentElement; let box = null, idx = -1, list = [];
-  const close = () => { box?.remove(); box = null; idx = -1; };
+  let box = null, idx = -1, list = [];
+  // daftar pilihan menempel di body (position:fixed) supaya tidak terpotong tabel/scroll yang pendek
+  const place = () => { if (!box) return; const r = input.getBoundingClientRect(), vh = window.innerHeight, below = vh - r.bottom - 8, above = r.top - 8;
+    const w = Math.max(r.width, Math.min(520, window.innerWidth - 16)); box.style.width = w + 'px'; box.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + 'px';
+    if (below >= 180 || below >= above) { box.style.top = (r.bottom + 2) + 'px'; box.style.bottom = ''; box.style.maxHeight = Math.max(160, Math.min(420, below)) + 'px'; }
+    else { box.style.top = ''; box.style.bottom = (vh - r.top + 2) + 'px'; box.style.maxHeight = Math.min(420, above) + 'px'; } };
+  const close = () => { box?.remove(); box = null; idx = -1; window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place); };
   input.addEventListener('input', async () => {
     const q = input.value.trim().toLowerCase(); input.dataset.id = '';
     if (q.length < 2) return close();
@@ -42,11 +47,11 @@ function autocomplete(input, getList, render, onPick) {
     close(); box = document.createElement('div'); box.className = 'ac-list';
     box.innerHTML = list.length ? list.map((x, i) => `<div data-i="${i}">${esc(render(x).main)}<small>${esc(render(x).sub)}</small></div>`).join('') : '<div class="muted">Tidak ditemukan</div>';
     box.addEventListener('mousedown', e => { const d = e.target.closest('[data-i]'); if (d) { e.preventDefault(); pick(+d.dataset.i); } });
-    wrap.appendChild(box);
+    document.body.appendChild(box); place(); window.addEventListener('scroll', place, true); window.addEventListener('resize', place);
   });
   input.addEventListener('keydown', e => {
     if (!box) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); idx = Math.max(0, Math.min(list.length - 1, idx + (e.key === 'ArrowDown' ? 1 : -1))); [...box.children].forEach((c, i) => c.classList.toggle('on', i === idx)); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); idx = Math.max(0, Math.min(list.length - 1, idx + (e.key === 'ArrowDown' ? 1 : -1))); [...box.children].forEach((c, i) => c.classList.toggle('on', i === idx)); box.children[idx]?.scrollIntoView({ block: 'nearest' }); }
     else if (e.key === 'Enter' && idx >= 0) { e.preventDefault(); pick(idx); }
     else if (e.key === 'Escape') close();
   });
