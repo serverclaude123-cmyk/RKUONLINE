@@ -107,7 +107,7 @@ async function viewInvoices(customerId) {
   <div class="bar"><label>Cari (no / customer / PO / proyek / sales / barang)<input id="q" type="search" placeholder="mis. wiring, ATS 547, 0001"></label>
   <label>Status<select id="st"><option value="open">Belum lunas</option><option value="paid">Lunas</option><option value="void">Batal</option><option value="">Semua (+ arsip QB)</option></select></label>
   <label>Dari tanggal<input id="d1" type="date"></label><label>Sampai tanggal<input id="d2" type="date"></label>
-  <button class="pri" onclick="location.hash='#invoice-baru'">+ Invoice baru</button></div>
+  <button class="pri" onclick="location.hash='#invoice-baru'">+ Invoice baru</button><a class="btn" href="#jual-item">Penjualan per item</a></div>
   <div class="scroll card" style="padding:0"><table><thead id="th"><tr><th data-k="inv_no">No. invoice</th><th data-k="inv_date">Tanggal</th><th data-k="customer">Customer</th><th data-k="due_date">Jatuh tempo</th><th class="num" data-k="total">Total</th><th class="num" data-k="balance">Sisa</th><th>Status</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
   let t; const so = { k: 'inv_date', dir: -1 };
   const load = async () => {
@@ -906,6 +906,67 @@ async function viewServiceCard(it, QK) {
   ['fq', 'd1', 'd2'].forEach(i => $('#' + i).addEventListener('input', draw)); draw();
 }
 
+// ---- laporan penjualan per item (detail / ringkas), sistem baru + arsip QB ----
+async function viewSalesItems() {
+  if (!can('sales', 'finance')) return deny('melihat laporan penjualan');
+  const t0 = today(), m0 = t0.slice(0, 8) + '01';
+  app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Penjualan per item</h1><button id="csv">⬇ Download CSV (Excel)</button></div>
+  <div class="bar"><label>Dari<input id="d1" type="date" value="${m0}"></label><label>Sampai<input id="d2" type="date" value="${t0}"></label>
+    <label style="flex:1">Cari item / customer / no. invoice / proyek (boleh beberapa kata)<input id="q" type="search" placeholder="mis. ik60n 16a, wiring, comap ig200"></label>
+    <label>Tampilan<select id="mode"><option value="det">Detail per baris</option><option value="item">Ringkas per item</option><option value="cust">Ringkas per customer</option></select></label>
+    <button class="pri" id="go">Tampilkan</button></div>
+  <div class="kpis" id="k"></div>
+  <div class="scroll card" style="padding:0"><table><thead id="th"></thead><tbody id="tb"><tr><td class="muted">Pilih tanggal lalu klik Tampilkan</td></tr></tbody></table></div><p class="muted" id="cnt"></p>`;
+  const MAX = 20000; let raw = [], view = [], cols = [];
+  const COLS = {
+    det: [['doc_date', 'Tanggal'], ['doc_no', 'No. invoice'], ['customer', 'Customer'], ['sku', 'Item'], ['description', 'Deskripsi'], ['qty', 'Qty', 1], ['price', 'Harga', 1], ['amount', 'Jumlah', 1]],
+    item: [['sku', 'Item'], ['description', 'Deskripsi'], ['n', 'Transaksi', 1], ['qty', 'Qty', 1], ['avg', 'Harga rata2', 1], ['amount', 'Jumlah', 1]],
+    cust: [['customer', 'Customer'], ['n', 'Baris', 1], ['inv', 'Invoice', 1], ['amount', 'Jumlah', 1]] };
+  const build = () => {
+    const m = $('#mode').value; cols = COLS[m];
+    if (m === 'det') view = raw.map(r => ({ ...r, qty: r.qty != null ? Number(r.qty) : null, price: r.price != null ? Number(r.price) : null, amount: Number(r.amount || 0) }));
+    else { const g = new Map();
+      raw.forEach(r => { const k = m === 'item' ? (r.sku || '(tanpa item) ' + (r.description || '')) : (r.customer || '-');
+        let x = g.get(k); if (!x) g.set(k, x = m === 'item' ? { sku: r.sku || '', description: r.description || '', n: 0, qty: 0, amount: 0 } : { customer: r.customer || '-', n: 0, invs: new Set(), amount: 0 });
+        x.n++; x.amount += Number(r.amount || 0); if (m === 'item') x.qty += Number(r.qty || 0); else x.invs.add(r.key); });
+      view = [...g.values()].map(x => m === 'item' ? { ...x, avg: x.qty ? x.amount / x.qty : null } : { customer: x.customer, n: x.n, inv: x.invs.size, amount: x.amount }); }
+    const th = $('#th'); th.replaceWith(th.cloneNode(false)); // reset listener
+    $('#th').innerHTML = `<tr>${cols.map(([k, l, n]) => `<th data-k="${k}"${n ? ' class="num"' : ''}>${l}</th>`).join('')}</tr>`;
+    sortable($('#th'), view, draw, m === 'det' ? { k: 'doc_date', dir: -1 } : { k: 'amount', dir: -1 });
+    draw();
+  };
+  const cell = (r, [k, , n]) => k === 'doc_date' ? fdate(r[k]) : n ? (r[k] == null ? '' : k === 'qty' || k === 'n' || k === 'inv' ? fnum(r[k]) : rp(r[k])) : esc(r[k] || '');
+  const draw = () => {
+    const det = $('#mode').value === 'det';
+    $('#tb').innerHTML = view.slice(0, 2000).map(r => `<tr${det ? ` class="click" data-k="${esc(r.key)}"` : ''}>${cols.map(c => `<td${c[2] ? ' class="num"' : ''}>${cell(r, c)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="muted">Tidak ada data</td></tr>`;
+    $('#cnt').textContent = `${view.length} baris` + (view.length > 2000 ? ' · 2000 pertama ditampilkan (CSV berisi semua)' : '') + (raw.length >= MAX ? ` · dibatasi ${MAX} baris data, persempit tanggal` : '');
+  };
+  const load = async () => {
+    const d1 = $('#d1').value, d2 = $('#d2').value; if (!d1 || !d2) return toast('Isi rentang tanggal', 1);
+    $('#tb').innerHTML = '<tr><td class="muted">Memuat…</td></tr>'; $('#go').disabled = true;
+    try {
+      const words = $('#q').value.replace(/[,()%*]/g, ' ').trim().split(/\s+/).filter(Boolean);
+      raw = []; for (let from = 0; from < MAX; from += 1000) {
+        let q = sb.from('v_sales_item_detail').select('key,archive,doc_date,doc_no,customer,project_name,sku,description,qty,price,amount').gte('doc_date', d1).lte('doc_date', d2).order('doc_date', { ascending: false }).order('key');
+        for (const w of words) q = q.or(['sku', 'description', 'customer', 'doc_no', 'project_name'].map(c => `${c}.ilike.%${w}%`).join(','));
+        const { data, error } = await q.range(from, from + 999); if (error) throw error;
+        raw = raw.concat(data); if (data.length < 1000) break; }
+      const tot = raw.reduce((t, r) => t + Number(r.amount || 0), 0), qty = raw.reduce((t, r) => t + Number(r.qty || 0), 0);
+      $('#k').innerHTML = `<div class="card kpi"><div class="l">Total penjualan (sebelum PPN)</div><div class="v">Rp ${rp(tot)}</div></div><div class="card kpi"><div class="l">Total qty</div><div class="v">${fnum(qty)}</div></div><div class="card kpi"><div class="l">Invoice</div><div class="v">${new Set(raw.map(r => r.key)).size}</div></div>`;
+      build();
+    } catch (e) { toast(errMsg(e), 1); } finally { $('#go').disabled = false; }
+  };
+  $('#go').onclick = load; $('#q').addEventListener('keydown', e => { if (e.key === 'Enter') load(); });
+  $('#mode').addEventListener('change', () => raw.length && build());
+  $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-k]'); if (!tr) return; const k = tr.dataset.k; location.hash = k[0] === 'q' ? '#qb-' + k.slice(1) : '#inv-' + k.slice(1); });
+  $('#csv').onclick = () => { if (!view.length) return toast('Tampilkan data dulu', 1);
+    const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [cols.map(c => q(c[1])).join(';'), ...view.map(r => cols.map(([k, , n]) => n ? (r[k] == null ? '' : String(Math.round(r[k] * 100) / 100).replace('.', ',')) : q(r[k])).join(';'))];
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv' }));
+    a.download = `penjualan_item_${$('#d1').value}_${$('#d2').value}.csv`; a.click(); };
+  load();
+}
+
 // ================= PENAWARAN -> PO CUSTOMER -> INVOICE =================
 const QST = { draft: 'Draft', sent: 'Terkirim', won: 'Jadi PO', lost: 'Kalah' };
 const CST = { ok: 'Sesuai penawaran', beda: 'Ada selisih', disetujui: 'Selisih disetujui' };
@@ -1395,6 +1456,7 @@ async function route() {
     else if ((m = h.match(/^#bank-(masuk|keluar|transfer)(?:-(\d+))?$/))) await viewBankEntry({ masuk: 'receive', keluar: 'spend', transfer: 'transfer' }[m[1]], m[2] ? +m[2] : null);
     else if (h === '#utang') await viewUtang();
     else if (h === '#stok') await viewStock();
+    else if (h === '#jual-item') await viewSalesItems();
     else if ((m = h.match(/^#stok-(\d+)$/))) await viewStockCard(+m[1]);
     else if (h === '#po') await viewPOs();
     else if (h === '#po-baru') await viewNewPO();
