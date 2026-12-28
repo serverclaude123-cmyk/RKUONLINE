@@ -288,27 +288,29 @@ function customerDialog(done) {
 }
 
 // ---- item / barang baru (belum ada di QB) ----
-function itemDialog(done, kind = 'inventory') {
+function itemDialog(done, kind = 'inventory', ed = null) {
   let dlg = $('#dlg'); if (!dlg) { dlg = document.createElement('div'); dlg.id = 'dlg'; app.appendChild(dlg); }
-  dlg.innerHTML = `<div class="card" style="margin-top:16px"><h2 style="margin-top:0">Item baru</h2><form id="itf" class="grid2" autocomplete="off">
+  dlg.innerHTML = `<div class="card" style="margin-top:16px"><h2 style="margin-top:0">${ed ? 'Edit item' : 'Item baru'}</h2><form id="itf" class="grid2" autocomplete="off">
   <label>Kode item / SKU *<input id="isk" required maxlength="60" placeholder="mis. SCH A9F74116 (merk + part no)"><small class="muted" id="iskw"></small></label>
   <label>Nama / deskripsi *<input id="ids" required placeholder="mis. Schneider iK60N 1P 16A C"></label>
-  <label>Jenis<select id="ikd"><option value="inventory">Barang stok</option><option value="service">Jasa / non-stok</option></select></label>
+  <label>Jenis<select id="ikd"${ed ? ' disabled title="Jenis tidak bisa diubah setelah dibuat"' : ''}><option value="inventory">Barang stok</option><option value="service">Jasa / non-stok</option></select></label>
   <label>Satuan<input id="ium" value="pcs" list="uomlist"><datalist id="uomlist"><option>pcs</option><option>unit</option><option>set</option><option>m</option><option>roll</option><option>box</option><option>lot</option><option>ls</option></datalist></label>
   <label>Harga jual (Rp)<input id="isp" class="num" inputmode="decimal" value="0"></label>
   <label>Harga beli terakhir (Rp)<input id="ipc" class="num" inputmode="decimal" value="0"></label>
-  <p style="grid-column:1/-1" class="muted">Stok awal 0. Stok bertambah lewat Bill vendor; HPP rata-rata dihitung otomatis dari bill.</p>
+  <p style="grid-column:1/-1" class="muted">${ed ? 'Mengubah kode item memutus tautan ke riwayat arsip QB item ini — ubah kode hanya kalau perlu. Mengubah harga jual/beli tidak mengubah invoice atau bill yang sudah ada. HPP rata-rata tidak bisa diedit di sini — dihitung dari bill.' : 'Stok awal 0. Stok bertambah lewat Bill vendor; HPP rata-rata dihitung otomatis dari bill.'}</p>
   <p><button class="pri">Simpan item</button> <button type="button" id="ix">Batal</button></p></form></div>`;
-  $('#ikd').value = kind; $('#ix').onclick = () => dlg.innerHTML = ''; $('#isk').focus(); dlg.scrollIntoView({ behavior: 'smooth' });
-  $('#isk').addEventListener('input', async () => { const v = $('#isk').value.trim().toUpperCase(); if (v.length < 3) { $('#iskw').textContent = ''; return; }
-    const ws = v.split(/\s+/), hit = (await items()).filter(x => ws.every(w => (x.sku + ' ' + (x.description || '')).toUpperCase().includes(w))).slice(0, 3);
+  $('#ikd').value = ed ? ed.kind : kind;
+  if (ed) { $('#isk').value = ed.sku; $('#ids').value = ed.description || ''; $('#ium').value = ed.uom || 'pcs'; $('#isp').value = rp(ed.sales_price); $('#ipc').value = rp(ed.purchase_cost); }
+  $('#ix').onclick = () => dlg.innerHTML = ''; $('#isk').focus(); dlg.scrollIntoView({ behavior: 'smooth' });
+  $('#isk').addEventListener('input', async () => { const v = $('#isk').value.trim().toUpperCase(); if (v.length < 3 || (ed && v === ed.sku.toUpperCase())) { $('#iskw').textContent = ''; return; }
+    const ws = v.split(/\s+/), hit = (await items()).filter(x => x.id !== ed?.id && ws.every(w => (x.sku + ' ' + (x.description || '')).toUpperCase().includes(w))).slice(0, 3);
     $('#iskw').innerHTML = hit.length ? '⚠ Mirip yang sudah ada: ' + hit.map(x => `<b>${esc(x.sku)}</b>`).join(', ') + ' — cek dulu supaya tidak dobel' : ''; });
   $('#itf').addEventListener('submit', async e => {
     e.preventDefault(); e.stopPropagation();
-    const { data, error } = await sb.rpc('upsert_item', { p_id: null, p_sku: $('#isk').value, p_description: $('#ids').value, p_kind: $('#ikd').value, p_uom: $('#ium').value,
+    const { data, error } = await sb.rpc('upsert_item', { p_id: ed?.id ?? null, p_sku: $('#isk').value, p_description: $('#ids').value, p_kind: $('#ikd').value, p_uom: $('#ium').value,
       p_sales_price: num($('#isp').value), p_purchase_cost: num($('#ipc').value), p_brand: null });
     if (error) return toast(errMsg(error), 1);
-    cache.items = null; const it = (await items()).find(x => x.id === data); dlg.innerHTML = ''; toast('Item ' + (it?.sku || '') + ' ditambahkan'); done(it || { id: data });
+    cache.items = null; const it = (await items()).find(x => x.id === data); dlg.innerHTML = ''; toast('Item ' + (it?.sku || '') + (ed ? ' diperbarui' : ' ditambahkan')); done(it || { id: data });
   });
 }
 // isi item baru ke baris: pakai baris kosong terakhir kalau ada, kalau tidak tambah baris
@@ -894,7 +896,9 @@ async function viewStockCard(id) {
   <div class="card"><h1 style="margin:0">${esc(it.sku)}</h1><div class="muted">${esc(it.description || '')}</div>
   <div class="kpis" style="margin-top:12px"><div class="card kpi"><div class="l">Stok sekarang</div><div class="v"${it.qty_on_hand < 0 ? ' style="color:var(--bad)"' : ''}>${Number(it.qty_on_hand).toLocaleString('id-ID')}</div></div>
   <div class="card kpi"><div class="l">HPP rata-rata</div><div class="v">Rp ${rp(it.avg_cost)}</div></div>
-  <div class="card kpi"><div class="l">Harga jual</div><div class="v">Rp ${rp(it.sales_price)}</div></div></div></div>
+  <div class="card kpi"><div class="l">Harga jual</div><div class="v">Rp ${rp(it.sales_price)}</div></div>
+  <div class="card kpi"><div class="l">Harga beli terakhir</div><div class="v">Rp ${rp(it.purchase_cost)}</div></div></div>
+  ${can('sales', 'finance', 'purchasing') ? '<p style="margin:8px 0 0"><button id="edit">✎ Edit item (kode, nama, satuan, harga jual/beli)</button></p>' : ''}</div><div id="dlg"></div>
   <h2>Kartu stok (sistem baru)</h2>
   <div class="scroll card" style="padding:0"><table><thead><tr><th>Tanggal</th><th>Jenis</th><th>No. dokumen</th><th>Customer / vendor</th><th>Proyek</th><th class="num">Masuk</th><th class="num">Keluar</th><th class="num">Saldo qty</th><th class="num">HPP/unit</th></tr></thead><tbody id="sc"><tr><td colspan="9" class="muted">Memuat…</td></tr></tbody></table></div>
   <h2>Riwayat QuickBooks (arsip)</h2>
@@ -909,12 +913,14 @@ async function viewStockCard(id) {
   $('#qh').innerHTML = (qh || []).map(r => `<tr class="click" onclick="location.hash='#qb-${esc(r.txn_id)}'"><td>${fdate(r.doc_date)}</td><td>${QK[r.kind] || r.kind}</td><td>${esc(r.doc_no || '')}</td><td>${esc(r.contact_name || '')}</td>
     <td class="num">${r.qty > 0 ? Number(r.qty).toLocaleString('id-ID') : ''}</td><td class="num">${r.qty < 0 ? Number(-r.qty).toLocaleString('id-ID') : ''}</td><td class="num">${r.rate != null ? rp(r.rate) : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Tidak ada riwayat di arsip QuickBooks</td></tr>';
   $('#qc').textContent = (qh || []).length >= 300 ? '300 transaksi terbaru ditampilkan.' : '';
+  $('#edit')?.addEventListener('click', () => itemDialog(() => viewStockCard(id), it.kind, it));
 }
 
 // kartu item jasa / non-stok: daftar transaksi (sistem baru + arsip QB), filter tanggal, urut kolom
 async function viewServiceCard(it, QK) {
   app.innerHTML = `<div class="bar"><button onclick="history.back()">← Kembali</button></div>
-  <div class="card"><h1 style="margin:0">${esc(it.sku)}</h1><div class="muted">${esc(it.description || '')} · <span class="pill p-open">jasa / non-stok</span></div></div>
+  <div class="card"><h1 style="margin:0">${esc(it.sku)}</h1><div class="muted">${esc(it.description || '')} · <span class="pill p-open">jasa / non-stok</span> · harga jual Rp ${rp(it.sales_price)}</div>
+  ${can('sales', 'finance', 'purchasing') ? '<p style="margin:8px 0 0"><button id="edit">✎ Edit item</button></p>' : ''}</div><div id="dlg"></div>
   <div class="bar" style="margin-top:12px"><input id="fq" type="search" placeholder="Filter customer / proyek / no. invoice" style="flex:1"><label>Dari<input id="d1" type="date"></label><label>Sampai<input id="d2" type="date"></label></div>
   <h2>Transaksi di sistem baru</h2>
   <div class="scroll card" style="padding:0"><table><thead id="th1"><tr><th data-k="date">Tanggal</th><th data-k="no">No. invoice</th><th data-k="cust">Customer</th><th data-k="proj">Proyek</th><th data-k="desc">Keterangan</th><th class="num" data-k="qty">Qty</th><th class="num" data-k="price">Harga</th><th class="num" data-k="amount">Jumlah</th></tr></thead><tbody id="nl"><tr><td colspan="8" class="muted">Memuat…</td></tr></tbody></table></div><p class="muted" id="nc"></p>
@@ -939,6 +945,7 @@ async function viewServiceCard(it, QK) {
   sortable($('#th1'), rows, draw, { k: 'date', dir: -1 });
   sortable($('#th2'), qrows, draw, { k: 'date', dir: -1 });
   ['fq', 'd1', 'd2'].forEach(i => $('#' + i).addEventListener('input', draw)); draw();
+  $('#edit')?.addEventListener('click', () => itemDialog(() => viewStockCard(it.id), it.kind, it));
 }
 
 // ---- laporan penjualan per item (detail / ringkas), sistem baru + arsip QB ----
