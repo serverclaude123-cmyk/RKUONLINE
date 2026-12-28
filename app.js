@@ -207,8 +207,9 @@ async function viewNewInvoice(editId, fromPo) {
   };
   const calc = () => {
     let sub = 0, tax = 0; [...tb.querySelectorAll(':scope > tr.ln')].forEach(r => { const a = r2(num($('.q', r).value.replace('.', ',')) * num($('.p', r).value)); $('.am', r).textContent = rp(a); sub += a; if (!$('.np', r).checked) tax += a; });
-    const disc = num($('#disc').value), base = sub - disc, ppn = $('#ppn').checked ? r2((tax - (sub > 0 ? disc * tax / sub : 0)) * 0.11) : 0;
-    $('#tot').innerHTML = (tax < sub ? `<div class="muted"><span>Tanpa PPN</span><span class="num">${rp(sub - tax)}</span></div>` : '') + `<div><span>Subtotal</span><span class="num">${rp(sub)}</span></div><div><span>Diskon</span><span class="num">-${rp(disc)}</span></div><div><span>PPN 11%</span><span class="num">${rp(ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(base + ppn)}</span></div>`;
+    const disc = num($('#disc').value), T = invTotals(sub, tax, disc, $('#ppn').checked);
+    $('#tot').innerHTML = (tax < sub ? `<div class="muted"><span>Tanpa PPN</span><span class="num">${rp(sub - tax)}</span></div>` : '') + `<div><span>Subtotal</span><span class="num">${rp(sub)}</span></div>${disc ? `<div><span>Diskon</span><span class="num">-${rp(disc)}</span></div>` : ''}
+      <div><span>Harga jual</span><span class="num">${rp(T.hj)}</span></div>${T.dpp ? `<div><span>DPP Nilai Lain 11/12</span><span class="num">${rp(T.dpp)}</span></div>` : ''}<div><span>PPN 11%</span><span class="num">${rp(T.ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(T.total)}</span></div>`;
   };
   if (editId) {
     const [{ data: inv, error }, { data: ls }] = await Promise.all([sb.from('sales_invoice').select('*').eq('id', editId).single(),
@@ -265,7 +266,7 @@ async function viewNewInvoice(editId, fromPo) {
     if (!lines.some(l => !l.is_note)) return toast('Isi minimal satu baris barang/jasa', 1);
     if (lines.some(l => !l.is_note && !(l.qty > 0))) return toast('Qty harus lebih dari 0', 1);
     if (lines.some(l => !l.item_id && !l.description)) return toast('Baris jasa harus ada deskripsi', 1);
-    if (poTotal != null) { const sub = lines.reduce((t, l) => t + r2((l.qty || 0) * (l.price || 0)), 0), tax = lines.reduce((t, l) => t + (l.no_ppn ? 0 : r2((l.qty || 0) * (l.price || 0))), 0), disc = num($('#disc').value), base = sub - disc, tot = base + ($('#ppn').checked ? r2((tax - (sub > 0 ? disc * tax / sub : 0)) * 0.11) : 0);
+    if (poTotal != null) { const sub = lines.reduce((t, l) => t + r2((l.qty || 0) * (l.price || 0)), 0), tax = lines.reduce((t, l) => t + (l.no_ppn ? 0 : r2((l.qty || 0) * (l.price || 0))), 0), disc = num($('#disc').value), tot = invTotals(sub, tax, disc, $('#ppn').checked).total;
       if (Math.abs(tot - poTotal) > 1) return toast(`Total invoice Rp ${rp(tot)} tidak sama dengan PO Rp ${rp(poTotal)}. Sesuaikan dengan PO, atau perbaiki PO-nya dulu.`, 1); }
     $('#save').disabled = true;
     const d = $('#d').value;
@@ -352,8 +353,10 @@ async function viewInvoice(id) {
     const cs = lines.filter(c => c.parent_id === l.id); return `<tr><td>${++no}</td><td>${esc(l.item?.sku || '')}</td><td>${esc(l.description)}${l.no_ppn ? ' <small class="muted">(tanpa PPN)</small>' : ''}${cs.length ? ` <button type="button" class="no-print tg" data-p="${l.id}" style="min-height:auto;padding:2px 8px;font-size:12px">▸ Rincian barang keluar (${cs.length})</button>` : ''}</td><td class="num">${Number(l.qty).toLocaleString('id-ID')}</td><td class="num">${rp(l.price)}</td><td class="num">${rp(l.amount)}</td></tr>
     ${cs.map(c => `<tr class="no-print cr-${l.id}" hidden style="background:var(--pri2)"><td></td><td><small>${esc(c.item?.sku || '')}</small></td><td><small>↳ ${esc(c.description)}</small></td><td class="num"><small>${Number(c.qty).toLocaleString('id-ID')}</small></td><td class="num" colspan="2"><small class="muted">HPP ${c.cost_at_sale != null ? rp(c.qty * c.cost_at_sale) : '— (bukan item stok)'}</small></td></tr>`).join('')}`; }).join(''); })()}
   </tbody></table></div>
-  <div class="tot" style="margin-top:12px"><div><span>Subtotal</span><span class="num">${rp(inv.subtotal)}</span></div>${Number(inv.discount) ? `<div><span>Diskon</span><span class="num">-${rp(inv.discount)}</span></div>` : ''}
-  <div><span>PPN</span><span class="num">${rp(inv.ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(inv.total)}</span></div>
+  <div class="tot" style="margin-top:12px">${Number(inv.discount) ? `<div><span>Subtotal</span><span class="num">${rp(inv.subtotal)}</span></div><div><span>Diskon</span><span class="num">-${rp(inv.discount)}</span></div>` : ''}
+  <div><span>Harga Jual</span><span class="num">${rp(Number(inv.subtotal) - Number(inv.discount) + Number(inv.rounding || 0))}</span></div>
+  ${Number(inv.dpp_other) ? `<div><span>DPP Nilai Lain 11/12</span><span class="num">${rp(inv.dpp_other)}</span></div>` : ''}
+  <div><span>PPN ${Number(inv.ppn_rate) ? fnum(inv.ppn_rate * 100) + '%' : ''}</span><span class="num">${rp(inv.ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(inv.total)}</span></div>
   <div><span>Sudah dibayar</span><span class="num">${rp(inv.paid)}</span></div><div><b>Sisa tagihan</b><b class="num">Rp ${rp(inv.balance)}</b></div></div>
   ${inv.memo ? `<p class="muted">Catatan: ${esc(inv.memo)}</p>` : ''}
   ${(pays || []).length ? `<h2 class="no-print">Pembayaran</h2><table class="no-print"><tbody>${pays.map(p => `<tr><td>${fdate(p.payment?.pay_date)}</td><td>${esc(p.payment?.bank?.full_name || '')}</td><td>${esc(p.payment?.ref_no || '')}</td><td class="num">${rp(p.amount)}</td><td>${can('finance') ? `<button class="danger vp" data-p="${p.payment?.id}">Batalkan</button>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}
@@ -1074,6 +1077,13 @@ function sortable(thead, data, draw, init) {
   thead.addEventListener('click', e => { const th = e.target.closest('th[data-k]'); if (!th) return;
     st = { k: th.dataset.k, dir: st.k === th.dataset.k ? -st.dir : (th.classList.contains('num') ? -1 : 1) }; apply(); mark(); draw(); });
   apply(); mark();
+}
+// total invoice ala faktur pajak: baris 2 desimal; harga jual, DPP nilai lain (11/12), PPN dan total dibulatkan ke rupiah
+const R0 = x => Math.round(+Number(x).toFixed(6));
+function invTotals(sub, tax, disc, withPpn) {
+  const base = sub - disc, taxbase = tax - (sub > 0 ? disc * tax / sub : 0), hj = R0(base);
+  const ppn = withPpn ? R0(taxbase * 0.11) : 0, dpp = withPpn ? R0(taxbase * 11 / 12) : 0;
+  return { hj, dpp, ppn, total: hj + ppn, round: r2(hj - base) };
 }
 const fnum = n => Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 });
 async function uploadDoc(file, folder) {
