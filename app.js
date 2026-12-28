@@ -801,7 +801,7 @@ async function fillProjects() { const dl = $('#projlist'); if (dl) dl.innerHTML 
 // ---------- stok & kartu stok (trace inventory) ----------
 async function viewStock() {
   app.innerHTML = `<h1>Stok barang</h1>
-  <div class="bar"><input id="q" type="search" placeholder="Cari SKU / nama barang" style="flex:1">
+  <div class="bar"><input id="q" type="search" placeholder="Cari SKU / nama barang (boleh beberapa kata, mis. key switch fort)" style="flex:1">
   <select id="f"><option value="">Semua item stok</option><option value="pos">Ada stok</option><option value="neg">Stok minus</option><option value="zero">Stok 0</option></select></div>
   <div class="kpis" id="k"></div>
   <div class="scroll card" style="padding:0"><table><thead><tr><th>SKU</th><th>Deskripsi</th><th class="num">Qty</th><th class="num">HPP rata2</th><th class="num">Nilai</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
@@ -809,7 +809,7 @@ async function viewStock() {
   const load = async () => {
     let q = sb.from('v_item_stock').select('id,sku,description,avg_cost,qty_on_hand').eq('kind', 'inventory').eq('is_active', true).order('sku').limit(300);
     const t = $('#q').value.trim().replace(/[,()%]/g, ' ');
-    if (t) q = q.or(`sku.ilike.%${t}%,description.ilike.%${t}%`);
+    for (const w of t.split(/\s+/).filter(Boolean)) q = q.or(`sku.ilike.%${w}%,description.ilike.%${w}%`);   // tiap kata harus ada, urutan bebas
     const f = $('#f').value; if (f === 'pos') q = q.gt('qty_on_hand', 0); else if (f === 'neg') q = q.lt('qty_on_hand', 0); else if (f === 'zero') q = q.eq('qty_on_hand', 0);
     const { data, error } = await q; if (error) return toast(errMsg(error), 1);
     $('#tb').innerHTML = data.map(r => `<tr class="click" data-i="${r.id}"><td><b>${esc(r.sku)}</b></td><td>${esc(r.description || '')}</td><td class="num"${Number(r.qty_on_hand) < 0 ? ' style="color:var(--bad)"' : ''}>${Number(r.qty_on_hand).toLocaleString('id-ID')}</td><td class="num">${rp(r.avg_cost)}</td><td class="num">${rp(r.qty_on_hand * r.avg_cost)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Tidak ada item</td></tr>';
