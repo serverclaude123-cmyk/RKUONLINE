@@ -866,31 +866,34 @@ async function viewStockCard(id) {
   $('#qc').textContent = (qh || []).length >= 300 ? '300 transaksi terbaru ditampilkan.' : '';
 }
 
-// kartu item jasa / non-stok: daftar transaksi (sistem baru + arsip QB)
+// kartu item jasa / non-stok: daftar transaksi (sistem baru + arsip QB), filter tanggal, urut kolom
 async function viewServiceCard(it, QK) {
   app.innerHTML = `<div class="bar"><button onclick="history.back()">← Kembali</button></div>
   <div class="card"><h1 style="margin:0">${esc(it.sku)}</h1><div class="muted">${esc(it.description || '')} · <span class="pill p-open">jasa / non-stok</span></div></div>
+  <div class="bar" style="margin-top:12px"><input id="fq" type="search" placeholder="Filter customer / proyek / no. invoice" style="flex:1"><label>Dari<input id="d1" type="date"></label><label>Sampai<input id="d2" type="date"></label></div>
   <h2>Transaksi di sistem baru</h2>
-  <div class="bar"><input id="fq" type="search" placeholder="Filter customer / proyek / no. invoice" style="flex:1"></div>
-  <div class="scroll card" style="padding:0"><table><thead><tr><th>Tanggal</th><th>No. invoice</th><th>Customer</th><th>Proyek</th><th>Keterangan</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody id="nl"><tr><td colspan="8" class="muted">Memuat…</td></tr></tbody></table></div><p class="muted" id="nc"></p>
+  <div class="scroll card" style="padding:0"><table><thead id="th1"><tr><th data-k="date">Tanggal</th><th data-k="no">No. invoice</th><th data-k="cust">Customer</th><th data-k="proj">Proyek</th><th data-k="desc">Keterangan</th><th class="num" data-k="qty">Qty</th><th class="num" data-k="price">Harga</th><th class="num" data-k="amount">Jumlah</th></tr></thead><tbody id="nl"><tr><td colspan="8" class="muted">Memuat…</td></tr></tbody></table></div><p class="muted" id="nc"></p>
   <h2>Riwayat QuickBooks (arsip)</h2>
-  <div class="scroll card" style="padding:0"><table><thead><tr><th>Tanggal</th><th>Jenis</th><th>No.</th><th>Customer / vendor</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody id="qh"><tr><td colspan="7" class="muted">Memuat…</td></tr></tbody></table></div><p class="muted" id="qc"></p>`;
+  <div class="scroll card" style="padding:0"><table><thead id="th2"><tr><th data-k="date">Tanggal</th><th data-k="kind">Jenis</th><th data-k="no">No.</th><th data-k="cust">Customer / vendor</th><th class="num" data-k="qty">Qty</th><th class="num" data-k="price">Harga</th><th class="num" data-k="amount">Jumlah</th></tr></thead><tbody id="qh"><tr><td colspan="7" class="muted">Memuat…</td></tr></tbody></table></div><p class="muted" id="qc"></p>`;
   const [{ data: nl, error: e1 }, { data: qh }] = await Promise.all([
-    sb.from('sales_invoice_line').select('description,qty,price,amount,inv:invoice_id(id,inv_no,inv_date,status,project_name,cust:customer_id(name))').eq('item_id', it.id).limit(1000),
-    sb.from('v_item_qb_history').select('*').eq('sku', it.sku).order('doc_date', { ascending: false }).limit(1000)]);
+    sb.from('sales_invoice_line').select('description,qty,price,amount,inv:invoice_id(id,inv_no,inv_date,status,project_name,cust:customer_id(name))').eq('item_id', it.id).limit(2000),
+    fetchAll(() => sb.from('v_item_qb_history').select('*').eq('sku', it.sku).order('doc_date', { ascending: false }))]);
   if (e1) toast(errMsg(e1), 1);
-  const rows = (nl || []).filter(r => r.inv && r.inv.status !== 'void').sort((a, b) => (b.inv.inv_date || '').localeCompare(a.inv.inv_date || ''));
-  const qrows = qh || [];
-  const draw = () => { const f = $('#fq').value.toLowerCase().trim();
-    const m = t => !f || t.toLowerCase().includes(f);
-    const a = rows.filter(r => m([r.inv.inv_no, r.inv.cust?.name, r.inv.project_name, r.description].join(' ')));
-    $('#nl').innerHTML = a.map(r => `<tr class="click" onclick="location.hash='#inv-${r.inv.id}'"><td>${fdate(r.inv.inv_date)}</td><td>${esc(r.inv.inv_no)}</td><td>${esc(r.inv.cust?.name || '')}</td><td>${esc(r.inv.project_name || '')}</td><td>${esc(r.description || '')}</td><td class="num">${fnum(r.qty)}</td><td class="num">${rp(r.price)}</td><td class="num">${rp(r.amount)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Belum ada transaksi</td></tr>';
-    $('#nc').textContent = a.length ? `${a.length} baris · total Rp ${rp(a.reduce((t, r) => t + Number(r.amount), 0))}` : '';
-    const b = qrows.filter(r => m([r.doc_no, r.contact_name].join(' ')));
-    $('#qh').innerHTML = b.map(r => `<tr class="click" onclick="location.hash='#qb-${esc(r.txn_id)}'"><td>${fdate(r.doc_date)}</td><td>${QK[r.kind] || r.kind}</td><td>${esc(r.doc_no || '')}</td><td>${esc(r.contact_name || '')}</td><td class="num">${fnum(Math.abs(r.qty || 0))}</td><td class="num">${r.rate != null ? rp(r.rate) : ''}</td><td class="num">${r.amount != null ? rp(Math.abs(r.amount)) : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Tidak ada riwayat di arsip QB</td></tr>';
-    $('#qc').textContent = (b.length ? `${b.length} baris` : '') + (qrows.length >= 1000 ? ' · 1000 transaksi terbaru ditampilkan' : '');
+  const rows = (nl || []).filter(r => r.inv && r.inv.status !== 'void').map(r => ({ id: r.inv.id, date: r.inv.inv_date, no: r.inv.inv_no, cust: r.inv.cust?.name || '', proj: r.inv.project_name || '', desc: r.description || '', qty: Number(r.qty), price: Number(r.price), amount: Number(r.amount) }));
+  const qrows = (qh || []).map(r => ({ txn: r.txn_id, date: r.doc_date, kind: QK[r.kind] || r.kind, no: r.doc_no || '', cust: r.contact_name || '', qty: Math.abs(Number(r.qty || 0)), price: r.rate != null ? Number(r.rate) : null, amount: r.amount != null ? Math.abs(Number(r.amount)) : 0 }));
+  const sum = a => a.reduce((t, r) => t + Number(r.amount || 0), 0);
+  const draw = () => {
+    const f = $('#fq').value.toLowerCase().trim(), d1 = $('#d1').value, d2 = $('#d2').value;
+    const ok = r => (!d1 || r.date >= d1) && (!d2 || r.date <= d2) && (!f || [r.no, r.cust, r.proj, r.desc].join(' ').toLowerCase().includes(f));
+    const a = rows.filter(ok), b = qrows.filter(ok);
+    $('#nl').innerHTML = a.map(r => `<tr class="click" onclick="location.hash='#inv-${r.id}'"><td>${fdate(r.date)}</td><td>${esc(r.no)}</td><td>${esc(r.cust)}</td><td>${esc(r.proj)}</td><td>${esc(r.desc)}</td><td class="num">${fnum(r.qty)}</td><td class="num">${rp(r.price)}</td><td class="num">${rp(r.amount)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Tidak ada transaksi</td></tr>';
+    $('#nc').textContent = a.length ? `${a.length} baris · total Rp ${rp(sum(a))}` : '';
+    $('#qh').innerHTML = b.slice(0, 1000).map(r => `<tr class="click" onclick="location.hash='#qb-${esc(r.txn)}'"><td>${fdate(r.date)}</td><td>${esc(r.kind)}</td><td>${esc(r.no)}</td><td>${esc(r.cust)}</td><td class="num">${fnum(r.qty)}</td><td class="num">${r.price != null ? rp(r.price) : ''}</td><td class="num">${rp(r.amount)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Tidak ada riwayat di arsip QB</td></tr>';
+    $('#qc').textContent = b.length ? `${b.length} baris · total Rp ${rp(sum(b))}` + (b.length > 1000 ? ' · 1000 baris pertama ditampilkan (total tetap dihitung semua)' : '') : '';
   };
-  $('#fq').addEventListener('input', draw); draw();
+  sortable($('#th1'), rows, draw, { k: 'date', dir: -1 });
+  sortable($('#th2'), qrows, draw, { k: 'date', dir: -1 });
+  ['fq', 'd1', 'd2'].forEach(i => $('#' + i).addEventListener('input', draw)); draw();
 }
 
 // ================= PENAWARAN -> PO CUSTOMER -> INVOICE =================
