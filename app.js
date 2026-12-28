@@ -31,7 +31,7 @@ async function items() { return cache.items ??= await fetchAll(() => sb.from('v_
 async function banks() { return cache.banks ??= (await sb.from('account').select('id,full_name').eq('type', 'Bank').eq('is_active', true).order('full_name')).data || []; }
 
 // ---------------- autocomplete ----------------
-function autocomplete(input, getList, render, onPick) {
+function autocomplete(input, getList, render, onPick, onNew) {
   let box = null, idx = -1, list = [];
   // daftar pilihan menempel di body (position:fixed) supaya tidak terpotong tabel/scroll yang pendek
   const place = () => { if (!box) return; const r = input.getBoundingClientRect(), vh = window.innerHeight, below = vh - r.bottom - 8, above = r.top - 8;
@@ -45,8 +45,10 @@ function autocomplete(input, getList, render, onPick) {
     const words = q.split(/\s+/);
     list = (await getList()).filter(x => words.every(w => render(x).text.toLowerCase().includes(w))).slice(0, 30);
     close(); box = document.createElement('div'); box.className = 'ac-list';
-    box.innerHTML = list.length ? list.map((x, i) => `<div data-i="${i}">${esc(render(x).main)}<small>${esc(render(x).sub)}</small></div>`).join('') : '<div class="muted">Tidak ditemukan</div>';
-    box.addEventListener('mousedown', e => { const d = e.target.closest('[data-i]'); if (d) { e.preventDefault(); pick(+d.dataset.i); } });
+    box.innerHTML = (list.length ? list.map((x, i) => `<div data-i="${i}">${esc(render(x).main)}<small>${esc(render(x).sub)}</small></div>`).join('') : '<div class="muted">Tidak ditemukan</div>')
+      + (onNew ? `<div data-new="1" style="color:var(--pri);font-weight:600">+ Buat baru: "${esc(input.value.trim())}"</div>` : '');
+    box.addEventListener('mousedown', e => { if (e.target.closest('[data-new]')) { e.preventDefault(); const t = input.value.trim(); close(); onNew(t); return; }
+      const d = e.target.closest('[data-i]'); if (d) { e.preventDefault(); pick(+d.dataset.i); } });
     document.body.appendChild(box); place(); window.addEventListener('scroll', place, true); window.addEventListener('resize', place);
   });
   input.addEventListener('keydown', e => {
@@ -247,11 +249,12 @@ async function viewNewInvoice(editId, fromPo) {
   $('#newit').onclick = () => itemDialog(it => { fillNewItem(tb, ':scope > tr.ln', addLine, it, Number(it.sales_price) || 0); calc(); });
   sb.from('v_invoice_all').select('inv_no').order('inv_date', { ascending: false }).order('inv_no', { ascending: false }).limit(3)
     .then(({ data }) => { if (data?.length) $('#lastno').textContent = 'Terakhir: ' + data.map(r => r.inv_no).join(', '); }); ['ppn', 'disc'].forEach(i => $('#' + i).addEventListener('input', calc));
-  autocomplete($('#cust'), customers, x => ({ main: x.name, sub: x.address || '', text: x.name + ' ' + (x.company || '') }), x => { if (x.terms_days != null) $('#terms').value = x.terms_days; });
+  autocomplete($('#cust'), customers, x => ({ main: x.name, sub: x.address || '', text: x.name + ' ' + (x.company || '') }), x => { if (x.terms_days != null) $('#terms').value = x.terms_days; },
+    t => customerDialog(c => { $('#cust').value = c.name; $('#cust').dataset.id = c.id; }, t));
   $('#newc').onclick = () => customerDialog(c => { $('#cust').value = c.name; $('#cust').dataset.id = c.id; });
   $('#f').addEventListener('submit', async e => {
     e.preventDefault();
-    const cid = +$('#cust').dataset.id; if (!cid) return toast('Pilih customer dari daftar', 1);
+    const cid = +$('#cust').dataset.id; if (!cid) return toast('Pilih customer dari daftar — kalau belum ada, klik "+ Customer baru"', 1);
     const lines = [];
     for (const r of tb.querySelectorAll(':scope > tr.ln, :scope > tr.nt')) {
       if (r.classList.contains('nt')) { const d = $('.nd', r).value.trim(); if (d) lines.push({ is_note: true, description: d, note_hidden: $('.nh', r).checked }); continue; }
@@ -278,13 +281,13 @@ async function viewNewInvoice(editId, fromPo) {
   });
 }
 
-function customerDialog(done) {
-  const dlg = $('#dlg');
+function customerDialog(done, preName = '') {
+  let dlg = $('#dlg'); if (!dlg) { dlg = document.createElement('div'); dlg.id = 'dlg'; app.appendChild(dlg); }
   dlg.innerHTML = `<div class="card" style="margin-top:16px"><h2 style="margin-top:0">Customer baru</h2><form id="cf" class="grid2">
   <label>Nama *<input id="cn" required></label><label>NPWP<input id="cnp"></label><label>Telepon<input id="cph"></label><label>Email<input id="cem" type="email"></label>
   <label>Termin (hari)<input id="ct" type="number" min="0" value="30"></label><label style="grid-column:1/-1">Alamat<textarea id="cad" rows="2"></textarea></label>
   <p><button class="pri">Simpan customer</button> <button type="button" id="cx">Batal</button></p></form></div>`;
-  $('#cx').onclick = () => dlg.innerHTML = ''; dlg.querySelector('input')?.focus();
+  $('#cn').value = preName; $('#cx').onclick = () => dlg.innerHTML = ''; dlg.querySelector('input')?.focus();
   $('#cf').addEventListener('submit', async e => {
     e.preventDefault(); e.stopPropagation();
     const name = $('#cn').value.trim();
@@ -414,7 +417,7 @@ async function viewPayment(customerId) {
   if (customerId) { const c = (await customers()).find(x => x.id === customerId); if (c) { $('#cust').value = c.name; $('#cust').dataset.id = c.id; loadOpen(c.id); } }
   $('#f').addEventListener('submit', async e => {
     e.preventDefault();
-    const cid = +$('#cust').dataset.id; if (!cid) return toast('Pilih customer dari daftar', 1);
+    const cid = +$('#cust').dataset.id; if (!cid) return toast('Pilih customer dari daftar — kalau belum ada, klik "+ Customer baru"', 1);
     const amt = num($('#amt').value); if (!(amt > 0)) return toast('Centang invoice yang dibayar atau isi jumlah diterima', 1);
     const sel = rows().map(r => ({ invoice_id: open[r.dataset.i].id, amount: num($('.al', r).value), no: open[r.dataset.i].inv_no })).filter(a => a.amount > 0);
     if (sel.reduce((s, a) => s + a.amount, 0) > amt) return toast('Alokasi melebihi jumlah diterima', 1);
@@ -1251,7 +1254,8 @@ async function viewQuotationForm(editId, estId) {
   } else addLine();
   calc(); fillProjects();
   $('#add').onclick = () => addLine(); ['ppn', 'disc'].forEach(i => $('#' + i).addEventListener('input', calc));
-  autocomplete($('#cust'), customers, x => ({ main: x.name, sub: x.address || '', text: x.name + ' ' + (x.company || '') }), () => {});
+  autocomplete($('#cust'), customers, x => ({ main: x.name, sub: x.address || '', text: x.name + ' ' + (x.company || '') }), () => {},
+    t => customerDialog(c => { $('#cust').value = c.name; $('#cust').dataset.id = c.id; }, t));
   $('#newc').onclick = () => customerDialog(c => { $('#cust').value = c.name; $('#cust').dataset.id = c.id; });
   const importFile = async (file, asSource = true, replace = false) => {
     try {
@@ -1289,6 +1293,10 @@ async function viewQuotationForm(editId, estId) {
     if (ee) return toast(errMsg(ee), 1);
     estimateId = estId;
     if (es.customer_id) { const c = (await customers()).find(x => x.id === es.customer_id); if (c) { $('#cust').value = c.name; $('#cust').dataset.id = c.id; } }
+    else if (es.customer) { const c = (await customers()).find(x => x.name.toLowerCase() === es.customer.trim().toLowerCase());
+      if (c) { $('#cust').value = c.name; $('#cust').dataset.id = c.id; }
+      else { $('#cust').value = es.customer; $('#newc').insertAdjacentHTML('afterend', ` <span class="muted" id="nch">Customer "${esc(es.customer)}" belum ada di daftar →</span> <button type="button" class="pri" id="mkc">Buat customer "${esc(es.customer)}"</button>`);
+        $('#mkc').onclick = () => customerDialog(c2 => { $('#cust').value = c2.name; $('#cust').dataset.id = c2.id; $('#mkc').remove(); $('#nch').remove(); }, es.customer); } }
     if (es.project_name) $('#proj').value = es.project_name; if (es.assigned_to) $('#sales').value = es.assigned_to;
     $('#ttl').textContent = 'Penawaran dari estimasi: ' + es.title;
     $('#ttl').insertAdjacentHTML('afterend', `<div class="card" style="margin-bottom:12px">Estimasi dari ${esc(es.created_by_name || '-')}${es.customer && !es.customer_id ? ` · customer: <b>${esc(es.customer)}</b> (pilih/buat di bawah)` : ''}${es.note ? `<br>Catatan: ${esc(es.note)}` : ''}
@@ -1298,7 +1306,7 @@ async function viewQuotationForm(editId, estId) {
       await importFile(new File([blob], es.file_name || 'estimasi.xlsx'), false); };
   }
   $('#f').addEventListener('submit', async e => {
-    e.preventDefault(); const cid = +$('#cust').dataset.id; if (!cid) return toast('Pilih customer dari daftar', 1);
+    e.preventDefault(); const cid = +$('#cust').dataset.id; if (!cid) return toast('Pilih customer dari daftar — kalau belum ada, klik "+ Customer baru"', 1);
     const lines = [...tb.rows].map(r => ({ section: $('.sec', r).value.trim(), item_id: $('.it', r).dataset.id ? +$('.it', r).dataset.id : null, description: $('.ds', r).value.trim(),
       brand: $('.br', r).value.trim(), part_no: r.dataset.pn, qty: num($('.q', r).value.replace('.', ',')), unit_cost: num($('.c', r).value), price: num($('.p', r).value), uom: r.dataset.uom, remarks: r.dataset.rm }))
       .filter(l => l.description || l.item_id);
@@ -1488,7 +1496,8 @@ async function viewEstimateForm() {
     <label style="grid-column:1/-1">Catatan untuk sales<textarea id="note" rows="3" placeholder="mis. TBQ meter DC tolong cari harga; margin minimal 25%"></textarea></label></div>
   <p class="right"><button class="pri" id="save">Upload</button></p></form>`;
   fillProjects();
-  autocomplete($('#cust'), customers, x => ({ main: x.name, sub: x.address || '', text: x.name + ' ' + (x.company || '') }), () => {});
+  autocomplete($('#cust'), customers, x => ({ main: x.name, sub: x.address || '', text: x.name + ' ' + (x.company || '') }), () => {},
+    t => customerDialog(c => { $('#cust').value = c.name; $('#cust').dataset.id = c.id; }, t));
   $('#f').addEventListener('submit', async e => { e.preventDefault(); const file = $('#fl').files[0]; if (!file) return toast('Pilih file', 1);
     $('#save').disabled = true;
     try { const path = await uploadDoc(file, 'estimasi');
