@@ -104,7 +104,7 @@ async function viewPiutang() {
 // ---------------- daftar invoice ----------------
 async function viewInvoices(customerId) {
   app.innerHTML = `<h1>Invoice penjualan</h1>
-  <div class="bar"><label>Cari (no / customer / PO / proyek / sales)<input id="q" type="search" placeholder="mis. ATS 547 atau 0001"></label>
+  <div class="bar"><label>Cari (no / customer / PO / proyek / sales / barang)<input id="q" type="search" placeholder="mis. wiring, ATS 547, 0001"></label>
   <label>Status<select id="st"><option value="open">Belum lunas</option><option value="paid">Lunas</option><option value="void">Batal</option><option value="">Semua (+ arsip QB)</option></select></label>
   <label>Dari tanggal<input id="d1" type="date"></label><label>Sampai tanggal<input id="d2" type="date"></label>
   <button class="pri" onclick="location.hash='#invoice-baru'">+ Invoice baru</button></div>
@@ -118,7 +118,8 @@ async function viewInvoices(customerId) {
     if ($('#d1').value) q = q.gte('inv_date', $('#d1').value);
     if ($('#d2').value) q = q.lte('inv_date', $('#d2').value);
     if (customerId) q = q.eq('customer_id', customerId);
-    const s = $('#q').value.trim(); if (s) q = q.or(`inv_no.ilike.%${s.replace(/[,()%]/g, '')}%,customer.ilike.%${s.replace(/[,()%]/g, '')}%,po_customer.ilike.%${s.replace(/[,()%]/g, '')}%,project_name.ilike.%${s.replace(/[,()%]/g, '')}%,sales_name.ilike.%${s.replace(/[,()%]/g, '')}%`);
+    for (const w of $('#q').value.replace(/[,()%*]/g, ' ').trim().split(/\s+/).filter(Boolean))   // tiap kata harus ada di salah satu kolom (termasuk nama barang)
+      q = q.or(['inv_no', 'customer', 'po_customer', 'project_name', 'sales_name', 'lines_text'].map(c => `${c}.ilike.%${w}%`).join(','));
     const { data, error } = await q; if (error) return toast(errMsg(error), 1);
     $('#tb').innerHTML = data.map(r => { const late = r.status === 'open' && r.days_overdue > 0;
       return `<tr class="click" data-k="${r.archive ? 'q' + esc(r.key.slice(1)) : r.id}"><td><b>${esc(r.inv_no || '(tanpa no.)')}</b>${r.archive ? ' <span class="pill p-void">arsip QB</span>' : r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.inv_date)}</td><td>${esc(r.customer)}${r.project_name || r.sales_name ? `<br><small class="muted">${esc([r.project_name, r.sales_name && 'Sales: ' + r.sales_name].filter(Boolean).join(' · '))}</small>` : ''}</td><td>${fdate(r.due_date)}${late ? ` <span class="pill p-late">+${r.days_overdue} hr</span>` : ''}</td><td class="num">${rp(r.total)}</td><td class="num">${rp(r.balance)}</td><td><span class="pill p-${r.status}">${{open:'Belum lunas',paid:'Lunas',void:'Batal'}[r.status] || r.status}</span></td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">Tidak ada invoice</td></tr>';
@@ -502,7 +503,7 @@ async function viewUtang() {
 const PST = { open: 'Terbuka', partial: 'Diterima sebagian', closed: 'Selesai', paid: 'Lunas', void: 'Batal' };
 async function viewPOs() {
   app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Purchase order</h1>${isBuy() ? '<a class="btn pri" href="#po-baru">+ PO baru</a>' : ''}</div>
-  <div class="bar"><input id="q" placeholder="No. PO / vendor / proyek" style="flex:1"><select id="st"><option value="act">Belum selesai</option><option value="">Semua (+ arsip QB)</option><option value="closed">Selesai</option></select><label>Dari<input id="d1" type="date"></label><label>Sampai<input id="d2" type="date"></label></div>
+  <div class="bar"><input id="q" placeholder="No. PO / vendor / proyek / barang (mis. ik60n 16a)" style="flex:1"><select id="st"><option value="act">Belum selesai</option><option value="">Semua (+ arsip QB)</option><option value="closed">Selesai</option></select><label>Dari<input id="d1" type="date"></label><label>Sampai<input id="d2" type="date"></label></div>
   <div class="scroll card" style="padding:0"><table><thead id="th"><tr><th data-k="po_no">No. PO</th><th data-k="po_date">Tanggal</th><th data-k="vendor">Vendor</th><th class="num" data-k="total">Total</th><th>Status</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
   const so = { k: 'po_date', dir: -1 };
   const load = async () => {
@@ -512,7 +513,8 @@ async function viewPOs() {
     if ($('#d1').value) q = q.gte('po_date', $('#d1').value);
     if ($('#d2').value) q = q.lte('po_date', $('#d2').value);
     const st = $('#st').value; if (st === 'act') q = q.in('status', ['open', 'partial']); else if (st) q = q.eq('status', st);
-    const t = $('#q').value.trim(); if (t) q = q.or(`po_no.ilike.%${t.replace(/[,()]/g, ' ')}%,vendor.ilike.%${t.replace(/[,()]/g, ' ')}%,project_name.ilike.%${t.replace(/[,()]/g, ' ')}%`);
+    for (const w of $('#q').value.replace(/[,()%*]/g, ' ').trim().split(/\s+/).filter(Boolean))
+      q = q.or(['po_no', 'vendor', 'project_name', 'lines_text'].map(c => `${c}.ilike.%${w}%`).join(','));
     const { data, error } = await q; if (error) return toast(errMsg(error), 1);
     $('#tb').innerHTML = data.map(r => `<tr class="click" data-i="${r.archive ? 'q' + esc(r.key.slice(1)) : r.id}"><td>${esc(r.po_no || '(tanpa no.)')}${r.archive ? ' <span class="pill p-void">arsip QB</span>' : r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.po_date)}</td><td>${esc(r.vendor)}${r.project_name ? `<br><small class="muted">${esc(r.project_name)}</small>` : ''}</td><td class="num">${rp(r.total)}</td><td><span class="pill p-${r.status === 'closed' ? 'paid' : 'open'}">${PST[r.status] || r.status}</span></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Tidak ada PO</td></tr>';
     $('#cnt').textContent = data.length >= 200 ? '200 baris pertama sesuai urutan — persempit tanggal/pencarian' : `${data.length} PO · total Rp ${rp(data.reduce((x, r) => x + Number(r.total || 0), 0))}`;
