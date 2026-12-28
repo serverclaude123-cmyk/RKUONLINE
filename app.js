@@ -875,7 +875,7 @@ async function viewServiceCard(it, QK) {
   <div class="scroll card" style="padding:0"><table><thead id="th1"><tr><th data-k="date">Tanggal</th><th data-k="no">No. invoice</th><th data-k="cust">Customer</th><th data-k="proj">Proyek</th><th data-k="desc">Keterangan</th><th class="num" data-k="qty">Qty</th><th class="num" data-k="price">Harga</th><th class="num" data-k="amount">Jumlah</th></tr></thead><tbody id="nl"><tr><td colspan="8" class="muted">Memuat…</td></tr></tbody></table></div><p class="muted" id="nc"></p>
   <h2>Riwayat QuickBooks (arsip)</h2>
   <div class="scroll card" style="padding:0"><table><thead id="th2"><tr><th data-k="date">Tanggal</th><th data-k="kind">Jenis</th><th data-k="no">No.</th><th data-k="cust">Customer / vendor</th><th class="num" data-k="qty">Qty</th><th class="num" data-k="price">Harga</th><th class="num" data-k="amount">Jumlah</th></tr></thead><tbody id="qh"><tr><td colspan="7" class="muted">Memuat…</td></tr></tbody></table></div><p class="muted" id="qc"></p>`;
-  const [{ data: nl, error: e1 }, { data: qh }] = await Promise.all([
+  const [{ data: nl, error: e1 }, qh] = await Promise.all([
     sb.from('sales_invoice_line').select('description,qty,price,amount,inv:invoice_id(id,inv_no,inv_date,status,project_name,cust:customer_id(name))').eq('item_id', it.id).limit(2000),
     fetchAll(() => sb.from('v_item_qb_history').select('*').eq('sku', it.sku).order('doc_date', { ascending: false }))]);
   if (e1) toast(errMsg(e1), 1);
