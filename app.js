@@ -106,22 +106,27 @@ async function viewInvoices(customerId) {
   app.innerHTML = `<h1>Invoice penjualan</h1>
   <div class="bar"><label>Cari (no / customer / PO / proyek / sales)<input id="q" type="search" placeholder="mis. ATS 547 atau 0001"></label>
   <label>Status<select id="st"><option value="open">Belum lunas</option><option value="paid">Lunas</option><option value="void">Batal</option><option value="">Semua (+ arsip QB)</option></select></label>
-  <label>Dari tanggal<input id="d1" type="date"></label>
+  <label>Dari tanggal<input id="d1" type="date"></label><label>Sampai tanggal<input id="d2" type="date"></label>
   <button class="pri" onclick="location.hash='#invoice-baru'">+ Invoice baru</button></div>
-  <div class="scroll card" style="padding:0"><table><thead><tr><th>No. invoice</th><th>Tanggal</th><th>Customer</th><th>Jatuh tempo</th><th class="num">Total</th><th class="num">Sisa</th><th>Status</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
-  let t;
+  <div class="scroll card" style="padding:0"><table><thead id="th"><tr><th data-k="inv_no">No. invoice</th><th data-k="inv_date">Tanggal</th><th data-k="customer">Customer</th><th data-k="due_date">Jatuh tempo</th><th class="num" data-k="total">Total</th><th class="num" data-k="balance">Sisa</th><th>Status</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
+  let t; const so = { k: 'inv_date', dir: -1 };
   const load = async () => {
-    let q = sb.from('v_invoice_all').select('*').order('inv_date', { ascending: false }).order('inv_no', { ascending: false }).limit(300);
+    let q = sb.from('v_invoice_all').select('*').order(so.k, { ascending: so.dir > 0, nullsFirst: false });
+    if (so.k !== 'inv_date') q = q.order('inv_date', { ascending: false });
+    q = q.order('inv_no', { ascending: false }).limit(300);
     if ($('#st').value) q = q.eq('status', $('#st').value);
     if ($('#d1').value) q = q.gte('inv_date', $('#d1').value);
+    if ($('#d2').value) q = q.lte('inv_date', $('#d2').value);
     if (customerId) q = q.eq('customer_id', customerId);
     const s = $('#q').value.trim(); if (s) q = q.or(`inv_no.ilike.%${s.replace(/[,()%]/g, '')}%,customer.ilike.%${s.replace(/[,()%]/g, '')}%,po_customer.ilike.%${s.replace(/[,()%]/g, '')}%,project_name.ilike.%${s.replace(/[,()%]/g, '')}%,sales_name.ilike.%${s.replace(/[,()%]/g, '')}%`);
     const { data, error } = await q; if (error) return toast(errMsg(error), 1);
     $('#tb').innerHTML = data.map(r => { const late = r.status === 'open' && r.days_overdue > 0;
       return `<tr class="click" data-k="${r.archive ? 'q' + esc(r.key.slice(1)) : r.id}"><td><b>${esc(r.inv_no || '(tanpa no.)')}</b>${r.archive ? ' <span class="pill p-void">arsip QB</span>' : r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.inv_date)}</td><td>${esc(r.customer)}${r.project_name || r.sales_name ? `<br><small class="muted">${esc([r.project_name, r.sales_name && 'Sales: ' + r.sales_name].filter(Boolean).join(' · '))}</small>` : ''}</td><td>${fdate(r.due_date)}${late ? ` <span class="pill p-late">+${r.days_overdue} hr</span>` : ''}</td><td class="num">${rp(r.total)}</td><td class="num">${rp(r.balance)}</td><td><span class="pill p-${r.status}">${{open:'Belum lunas',paid:'Lunas',void:'Batal'}[r.status] || r.status}</span></td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">Tidak ada invoice</td></tr>';
-    $('#cnt').textContent = data.length >= 300 ? 'Menampilkan 300 terbaru — persempit pencarian.' : `${data.length} invoice` + (customerId ? ' (difilter per customer)' : '');
+    const tot = data.reduce((x, r) => x + Number(r.total || 0), 0);
+    $('#cnt').textContent = (data.length >= 300 ? 'Menampilkan 300 baris pertama sesuai urutan — persempit tanggal/pencarian.' : `${data.length} invoice · total Rp ${rp(tot)}`) + (customerId ? ' (difilter per customer)' : '');
   };
-  ['st', 'd1'].forEach(i => $('#' + i).addEventListener('change', load));
+  serverSort($('#th'), so, load);
+  ['st', 'd1', 'd2'].forEach(i => $('#' + i).addEventListener('change', load));
   $('#q').addEventListener('input', () => { if ($('#q').value.trim() && $('#st').value === 'open') $('#st').value = ''; clearTimeout(t); t = setTimeout(load, 300); });
   $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-k]'); if (tr) location.hash = tr.dataset.k[0] === 'q' ? '#qb-' + tr.dataset.k.slice(1) : '#inv-' + tr.dataset.k; });
   load();
@@ -497,16 +502,22 @@ async function viewUtang() {
 const PST = { open: 'Terbuka', partial: 'Diterima sebagian', closed: 'Selesai', paid: 'Lunas', void: 'Batal' };
 async function viewPOs() {
   app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Purchase order</h1>${isBuy() ? '<a class="btn pri" href="#po-baru">+ PO baru</a>' : ''}</div>
-  <div class="bar"><input id="q" placeholder="No. PO / vendor / proyek" style="flex:1"><select id="st"><option value="act">Belum selesai</option><option value="">Semua (+ arsip QB)</option><option value="closed">Selesai</option></select></div>
-  <div class="scroll card" style="padding:0"><table><thead><tr><th>No. PO</th><th>Tanggal</th><th>Vendor</th><th class="num">Total</th><th>Status</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
+  <div class="bar"><input id="q" placeholder="No. PO / vendor / proyek" style="flex:1"><select id="st"><option value="act">Belum selesai</option><option value="">Semua (+ arsip QB)</option><option value="closed">Selesai</option></select><label>Dari<input id="d1" type="date"></label><label>Sampai<input id="d2" type="date"></label></div>
+  <div class="scroll card" style="padding:0"><table><thead id="th"><tr><th data-k="po_no">No. PO</th><th data-k="po_date">Tanggal</th><th data-k="vendor">Vendor</th><th class="num" data-k="total">Total</th><th>Status</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
+  const so = { k: 'po_date', dir: -1 };
   const load = async () => {
-    let q = sb.from('v_po_all').select('*').order('po_date', { ascending: false }).order('po_no', { ascending: false }).limit(200);
+    let q = sb.from('v_po_all').select('*').order(so.k, { ascending: so.dir > 0, nullsFirst: false });
+    if (so.k !== 'po_date') q = q.order('po_date', { ascending: false });
+    q = q.order('po_no', { ascending: false }).limit(200);
+    if ($('#d1').value) q = q.gte('po_date', $('#d1').value);
+    if ($('#d2').value) q = q.lte('po_date', $('#d2').value);
     const st = $('#st').value; if (st === 'act') q = q.in('status', ['open', 'partial']); else if (st) q = q.eq('status', st);
     const t = $('#q').value.trim(); if (t) q = q.or(`po_no.ilike.%${t.replace(/[,()]/g, ' ')}%,vendor.ilike.%${t.replace(/[,()]/g, ' ')}%,project_name.ilike.%${t.replace(/[,()]/g, ' ')}%`);
     const { data, error } = await q; if (error) return toast(errMsg(error), 1);
     $('#tb').innerHTML = data.map(r => `<tr class="click" data-i="${r.archive ? 'q' + esc(r.key.slice(1)) : r.id}"><td>${esc(r.po_no || '(tanpa no.)')}${r.archive ? ' <span class="pill p-void">arsip QB</span>' : r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.po_date)}</td><td>${esc(r.vendor)}${r.project_name ? `<br><small class="muted">${esc(r.project_name)}</small>` : ''}</td><td class="num">${rp(r.total)}</td><td><span class="pill p-${r.status === 'closed' ? 'paid' : 'open'}">${PST[r.status] || r.status}</span></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Tidak ada PO</td></tr>';
-    $('#cnt').textContent = data.length >= 200 ? '200 terbaru ditampilkan' : `${data.length} PO`;
+    $('#cnt').textContent = data.length >= 200 ? '200 baris pertama sesuai urutan — persempit tanggal/pencarian' : `${data.length} PO · total Rp ${rp(data.reduce((x, r) => x + Number(r.total || 0), 0))}`;
   };
+  serverSort($('#th'), so, load); ['d1', 'd2'].forEach(i => $('#' + i).addEventListener('change', load));
   let h; $('#q').addEventListener('input', () => { if ($('#q').value.trim() && ['open', 'act'].includes($('#st').value)) $('#st').value = ''; clearTimeout(h); h = setTimeout(load, 300); }); $('#st').addEventListener('change', load);
   $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-i]'); if (tr) location.hash = tr.dataset.i[0] === 'q' ? '#qb-' + tr.dataset.i.slice(1) : '#po-' + tr.dataset.i; });
   load();
@@ -885,6 +896,15 @@ async function viewServiceCard(it, QK) {
 // ================= PENAWARAN -> PO CUSTOMER -> INVOICE =================
 const QST = { draft: 'Draft', sent: 'Terkirim', won: 'Jadi PO', lost: 'Kalah' };
 const CST = { ok: 'Sesuai penawaran', beda: 'Ada selisih', disetujui: 'Selisih disetujui' };
+// urut di server: klik judul kolom (data-k) -> st.k/st.dir lalu onChange(); angka mulai dari terbesar
+function serverSort(thead, st, onChange) {
+  const ths = [...thead.querySelectorAll('th[data-k]')];
+  const mark = () => ths.forEach(th => { th.style.cursor = 'pointer'; th.style.whiteSpace = 'nowrap'; th.title = 'Klik untuk urutkan'; th.dataset.lbl ??= th.textContent; th.textContent = th.dataset.lbl + (th.dataset.k === st.k ? (st.dir > 0 ? ' ▲' : ' ▼') : ''); });
+  thead.addEventListener('click', e => { const th = e.target.closest('th[data-k]'); if (!th) return;
+    if (st.k === th.dataset.k) st.dir = -st.dir; else { st.k = th.dataset.k; st.dir = th.classList.contains('num') || th.dataset.k.endsWith('date') ? -1 : 1; }
+    mark(); onChange(); });
+  mark();
+}
 // header tabel bisa diklik untuk urut (A–Z / angka); klik lagi = balik arah
 function sortable(thead, data, draw, init) {
   let st = init || {};
