@@ -85,7 +85,7 @@ async function changePassword() {
 async function viewPiutang() {
   app.innerHTML = `<h1>Piutang usaha</h1><div class="kpis" id="k"></div>
   <div class="bar"><label>Cari customer<input id="q" placeholder="nama customer"></label></div>
-  <div class="scroll card" style="padding:0"><table><thead><tr><th>Customer</th><th class="num">Saldo piutang</th><th class="num">Belum jatuh tempo</th><th class="num">1–30 hr</th><th class="num">31–60</th><th class="num">61–90</th><th class="num">&gt; 90 hr</th><th class="num">Inv. terbuka</th></tr></thead><tbody id="tb"><tr><td colspan="8" class="muted">Memuat…</td></tr></tbody></table></div>
+  <div class="scroll card" style="padding:0"><table><thead id="th"><tr><th data-k="customer">Customer</th><th class="num" data-k="saldo_piutang">Saldo piutang</th><th class="num" data-k="belum_jatuh_tempo">Belum jatuh tempo</th><th class="num" data-k="d1_30">1–30 hr</th><th class="num" data-k="d31_60">31–60</th><th class="num" data-k="d61_90">61–90</th><th class="num" data-k="d90plus">&gt; 90 hr</th><th class="num" data-k="jml_invoice">Inv. terbuka</th></tr></thead><tbody id="tb"><tr><td colspan="8" class="muted">Memuat…</td></tr></tbody></table></div>
   <p class="muted" style="font-size:13px">Umur dihitung dari tanggal jatuh tempo invoice. Saldo piutang = buku besar per customer (termasuk saldo awal dari QuickBooks dan uang muka).</p>`;
   const { data, error } = await sb.from('v_ar_aging').select('*').order('saldo_piutang', { ascending: false });
   if (error) return toast(errMsg(error), 1);
@@ -96,6 +96,7 @@ async function viewPiutang() {
     const q = $('#q').value.toLowerCase();
     $('#tb').innerHTML = data.filter(r => r.customer.toLowerCase().includes(q)).map(r => `<tr class="click" data-c="${r.customer_id}"><td>${esc(r.customer)}</td><td class="num"><b>${rp(r.saldo_piutang)}</b></td><td class="num">${rp(r.belum_jatuh_tempo)}</td><td class="num">${rp(r.d1_30)}</td><td class="num">${rp(r.d31_60)}</td><td class="num">${rp(r.d61_90)}</td><td class="num">${rp(r.d90plus)}</td><td class="num">${r.jml_invoice}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Tidak ada data</td></tr>';
   };
+  sortable($('#th'), data, draw, { k: 'saldo_piutang', dir: -1 });
   draw(); $('#q').addEventListener('input', draw);
   $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-c]'); if (tr) location.hash = '#invoice-c' + tr.dataset.c; });
 }
@@ -478,15 +479,16 @@ async function viewUtang() {
   const { data, error } = await sb.from('v_ap_aging').select('*').order('saldo_hutang', { ascending: false });
   if (error) return toast(errMsg(error), 1);
   const s = k => data.reduce((t, r) => t + Number(r[k]), 0);
-  app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Hutang ke vendor</h1>${isPay() ? '<a class="btn pri" href="#bayar-vendor">Bayar vendor</a>' : ''}${isBuy() ? '<a class="btn" href="#bill-baru">+ Bill vendor</a>' : ''}</div>
+  app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Vendor <span class="muted" style="font-size:16px;font-weight:400">· hutang</span></h1>${isPay() ? '<a class="btn pri" href="#bayar-vendor">Bayar vendor</a>' : ''}${isBuy() ? '<a class="btn" href="#bill-baru">+ Bill vendor</a>' : ''}</div>
   <div class="kpis"><div class="card kpi"><div class="l">Total hutang</div><div class="v">Rp ${rp(s('saldo_hutang'))}</div></div>
   <div class="card kpi"><div class="l">Belum jatuh tempo</div><div class="v">Rp ${rp(s('belum_jatuh_tempo'))}</div></div>
   <div class="card kpi"><div class="l">Lewat 1–30 hari</div><div class="v">Rp ${rp(s('d1_30'))}</div></div>
   <div class="card kpi"><div class="l">Lewat &gt;30 hari</div><div class="v">Rp ${rp(s('d31_60') + s('d60plus'))}</div></div></div>
   <div class="bar"><input id="q" placeholder="Cari vendor" style="flex:1"></div>
-  <div class="scroll card" style="padding:0"><table><thead><tr><th>Vendor</th><th class="num">Saldo hutang</th><th class="num">Belum JT</th><th class="num">1–30</th><th class="num">31–60</th><th class="num">&gt;60</th><th class="num">Bill</th></tr></thead><tbody id="tb"></tbody></table></div>`;
+  <div class="scroll card" style="padding:0"><table><thead id="th"><tr><th data-k="vendor">Vendor</th><th class="num" data-k="saldo_hutang">Saldo hutang</th><th class="num" data-k="belum_jatuh_tempo">Belum JT</th><th class="num" data-k="d1_30">1–30</th><th class="num" data-k="d31_60">31–60</th><th class="num" data-k="d60plus">&gt;60</th><th class="num" data-k="jml_bill">Bill</th></tr></thead><tbody id="tb"></tbody></table></div>`;
   const draw = () => { const q = $('#q').value.toLowerCase();
     $('#tb').innerHTML = data.filter(r => !q || r.vendor.toLowerCase().includes(q)).map(r => `<tr class="click" data-v="${r.vendor_id}"><td>${esc(r.vendor)}</td><td class="num"><b>${rp(r.saldo_hutang)}</b></td><td class="num">${rp(r.belum_jatuh_tempo)}</td><td class="num">${rp(r.d1_30)}</td><td class="num">${rp(r.d31_60)}</td><td class="num">${rp(r.d60plus)}</td><td class="num">${r.jml_bill}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Tidak ada hutang</td></tr>'; };
+  sortable($('#th'), data, draw, { k: 'saldo_hutang', dir: -1 });
   $('#q').addEventListener('input', draw); draw();
   $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-v]'); if (tr) location.hash = '#bill-v' + tr.dataset.v; });
 }
@@ -853,6 +855,17 @@ async function viewStockCard(id) {
 // ================= PENAWARAN -> PO CUSTOMER -> INVOICE =================
 const QST = { draft: 'Draft', sent: 'Terkirim', won: 'Jadi PO', lost: 'Kalah' };
 const CST = { ok: 'Sesuai penawaran', beda: 'Ada selisih', disetujui: 'Selisih disetujui' };
+// header tabel bisa diklik untuk urut (A–Z / angka); klik lagi = balik arah
+function sortable(thead, data, draw, init) {
+  let st = init || {};
+  const ths = [...thead.querySelectorAll('th[data-k]')];
+  const mark = () => ths.forEach(th => { th.style.cursor = 'pointer'; th.style.whiteSpace = 'nowrap'; th.dataset.lbl ??= th.textContent; th.textContent = th.dataset.lbl + (th.dataset.k === st.k ? (st.dir > 0 ? ' ▲' : ' ▼') : ''); });
+  const apply = () => { if (!st.k) return; const k = st.k, num_ = ths.find(t => t.dataset.k === k)?.classList.contains('num');
+    data.sort((a, b) => st.dir * (num_ ? Number(a[k] || 0) - Number(b[k] || 0) : String(a[k] || '').localeCompare(String(b[k] || ''), 'id', { sensitivity: 'base' }))); };
+  thead.addEventListener('click', e => { const th = e.target.closest('th[data-k]'); if (!th) return;
+    st = { k: th.dataset.k, dir: st.k === th.dataset.k ? -st.dir : (th.classList.contains('num') ? -1 : 1) }; apply(); mark(); draw(); });
+  apply(); mark();
+}
 const fnum = n => Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 });
 async function uploadDoc(file, folder) {
   const safe = file.name.replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80);
