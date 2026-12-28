@@ -860,10 +860,11 @@ async function uploadDoc(file, folder) {
   const { error } = await sb.storage.from('dokumen').upload(path, file, { upsert: false });
   if (error) throw error; return path;
 }
-async function openDoc(path) {
-  const w = window.open('', '_blank');
-  const { data, error } = await sb.storage.from('dokumen').createSignedUrl(path, 600);
+async function openDoc(path, dlName) {
+  const w = dlName ? null : window.open('', '_blank');
+  const { data, error } = await sb.storage.from('dokumen').createSignedUrl(path, 600, dlName ? { download: dlName } : undefined);
   if (error) { w?.close(); return toast(errMsg(error), 1); }
+  if (dlName) { const a = document.createElement('a'); a.href = data.signedUrl; a.download = dlName; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); return; }
   if (w) w.location = data.signedUrl; else location.href = data.signedUrl;
 }
 window.__openDoc = openDoc;
@@ -1050,6 +1051,7 @@ async function viewQuotationForm(editId, estId) {
       if (f && confirm(`Ganti SEMUA baris penawaran dengan isi "${f.name}"?\nVersi sekarang tetap tersimpan di riwayat revisi setelah Anda klik Simpan.`)) await importFile(f, true, true); });
     if (window.__revFile) { const f = window.__revFile; window.__revFile = null; await importFile(f, true, true); }
   }
+  if (estId && !editId && window.__revFile) { const f = window.__revFile; window.__revFile = null; setTimeout(() => importFile(f, true, true), 0); }
   if (estId && !editId) {
     const { data: es, error: ee } = await sb.from('v_estimate_list').select('*').eq('id', estId).single();
     if (ee) return toast(errMsg(ee), 1);
@@ -1090,7 +1092,7 @@ async function viewQuotation(id) {
   const open = ['draft', 'sent'].includes(q.status), mine = can('sales', 'finance', 'penawaran'), poOk = can('sales', 'finance');
   const groups = []; (ls || []).forEach(l => { const g = l.section || ''; let x = groups.find(y => y.name === g); if (!x) groups.push(x = { name: g, rows: [] }); x.rows.push(l); });
   let no = 0;
-  app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button><button onclick="window.print()">Cetak</button>${groups.some(g => g.name) ? '<button id="sumv">Tampilan ringkas per panel</button>' : ''}
+  app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button><button onclick="window.print()">Cetak</button><label style="flex-direction:row;align-items:center;gap:6px">Format cetak <select id="pm"><option value="qty">Rincian qty, harga total per panel (tanpa harga satuan)</option><option value="panel">1 baris per panel (ringkas)</option><option value="full">Lengkap dengan harga satuan</option></select></label>
     ${open && mine ? `<a class="btn" href="#penawaran-edit-${id}">Edit</a><label class="btn" style="cursor:pointer" title="Upload xlsx revisi (mis. hasil modifikasi Suhendra): semua baris diganti, versi lama masuk riwayat">🔁 Upload revisi (xlsx)<input type="file" id="qrev" accept=".xlsx,.xls" hidden></label><label class="btn" style="cursor:pointer">📎 Upload penawaran final (PDF)<input type="file" id="qf" accept=".pdf,.xlsx" hidden></label>
       ${poOk ? `<a class="btn pri" href="#po-cust-baru-${id}">PO customer masuk</a>` : ''}<button class="danger" id="lost">Tandai kalah</button>` : ''}
     ${q.po_id && poOk ? `<a class="btn pri" href="#po-cust-${q.po_id}">Lihat PO customer</a>` : ''}</div>
@@ -1103,7 +1105,7 @@ async function viewQuotation(id) {
     <div><h1 style="margin:0">PENAWARAN HARGA</h1><div style="font-size:18px;font-weight:600">${esc(q.quo_no)}${q.revision ? ` Rev.${q.revision}` : ''}</div></div>
     <div><div class="muted">Kepada</div><b>${esc(c?.name)}</b>${qq?.attn ? `<div>Up. ${esc(qq.attn)}</div>` : ''}<div style="white-space:pre-line">${esc(c?.address || '')}</div></div>
     <div><div>Tanggal: <b>${fdate(q.quo_date)}</b></div>${q.valid_until ? `<div>Berlaku s/d: <b>${fdate(q.valid_until)}</b></div>` : ''}${q.project_name ? `<div>Proyek: <b>${esc(q.project_name)}</b></div>` : ''}${q.sales_name ? `<div>Sales: <b>${esc(q.sales_name)}</b></div>` : ''}</div></div>
-  <div class="scroll" style="margin-top:16px" id="qfull"><table><thead><tr><th>#</th><th>Deskripsi</th><th>Merk / part no</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody>
+  <div class="scroll" style="margin-top:16px" id="qfull" hidden><table><thead><tr><th>#</th><th>Deskripsi</th><th>Merk / part no</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody>
   ${groups.map(g => `${g.name ? `<tr><td colspan="6" style="background:var(--pri2)"><b>${esc(g.name)}</b></td></tr>` : ''}${g.rows.map(l => `<tr><td>${++no}</td><td>${esc(l.description)}${l.remarks ? `<br><small class="muted no-print" title="catatan internal, tidak ikut tercetak">${esc(l.remarks)}</small>` : ''}</td><td>${esc(l.brand || '')}${l.part_no ? `<br><small class="muted">${esc(l.part_no)}</small>` : ''}</td><td class="num">${fnum(l.qty)} ${esc(l.uom || '')}</td><td class="num">${rp(l.price)}</td><td class="num">${rp(l.amount)}</td></tr>`).join('')}
     ${g.name && groups.length > 1 ? `<tr><td colspan="5" class="right"><i>Subtotal ${esc(g.name)}</i></td><td class="num"><i>${rp(g.rows.reduce((s, l) => s + Number(l.amount), 0))}</i></td></tr>` : ''}`).join('')}
   </tbody></table></div>
@@ -1111,9 +1113,16 @@ async function viewQuotation(id) {
   ${(() => { let k = 0; return groups.map(g => g.name ? `<tr><td>${++k}</td><td><b>${esc(g.name)}</b><br><small class="muted">lengkap sesuai spesifikasi (${g.rows.length} item)</small></td><td class="num">1 unit</td><td class="num">${rp(g.rows.reduce((t, l) => t + Number(l.amount), 0))}</td><td class="num">${rp(g.rows.reduce((t, l) => t + Number(l.amount), 0))}</td></tr>`
       : g.rows.map(l => `<tr><td>${++k}</td><td>${esc(l.description)}</td><td class="num">${fnum(l.qty)} ${esc(l.uom || '')}</td><td class="num">${rp(l.price)}</td><td class="num">${rp(l.amount)}</td></tr>`).join('')).join(''); })()}
   </tbody></table></div>
+  <div class="scroll" style="margin-top:16px" id="qqty" hidden><table><thead><tr><th>#</th><th>Deskripsi</th><th>Merk / part no</th><th class="num">Qty</th></tr></thead><tbody>
+  ${(() => { let k = 0; return groups.map(g => `${g.name ? `<tr><td colspan="4" style="background:var(--pri2)"><b>${esc(g.name)}</b></td></tr>` : ''}${g.rows.map(l => `<tr><td>${++k}</td><td>${esc(l.description)}${l.remarks ? `<br><small class="muted no-print">${esc(l.remarks)}</small>` : ''}</td><td>${esc(l.brand || '')}${l.part_no ? `<br><small class="muted">${esc(l.part_no)}</small>` : ''}</td><td class="num">${fnum(l.qty)} ${esc(l.uom || '')}</td></tr>`).join('')}
+    ${g.name ? `<tr><td colspan="3" class="right"><b>Harga ${esc(g.name)}</b></td><td class="num"><b>Rp ${rp(g.rows.reduce((t, l) => t + Number(l.amount), 0))}</b></td></tr>` : ''}`).join(''); })()}
+  </tbody></table></div>
   <div class="tot" style="margin-top:12px"><div><span>Subtotal</span><span class="num">${rp(q.subtotal)}</span></div>${Number(q.discount) ? `<div><span>Diskon</span><span class="num">-${rp(q.discount)}</span></div>` : ''}<div><span>PPN</span><span class="num">${rp(q.ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(q.total)}</span></div></div>
   ${qq?.terms ? `<div style="margin-top:12px;white-space:pre-line"><b>Syarat & ketentuan</b>\n${esc(qq.terms)}</div>` : ''}</div>`;
-  $('#sumv')?.addEventListener('click', () => { const f = $('#qfull'), sm = $('#qsum'); f.hidden = !f.hidden; sm.hidden = !sm.hidden; $('#sumv').textContent = sm.hidden ? 'Tampilan ringkas per panel' : 'Tampilan rincian lengkap'; });
+  const showPm = m => { $('#qfull').hidden = m !== 'full'; $('#qsum').hidden = m !== 'panel'; $('#qqty').hidden = m !== 'qty'; };
+  $('#pm').value = q.print_mode || 'qty'; showPm($('#pm').value);
+  $('#pm').addEventListener('change', async () => { showPm($('#pm').value);
+    if (mine) { const { error } = await sb.rpc('set_quotation_print_mode', { p_id: id, p_mode: $('#pm').value }); if (error) toast(errMsg(error), 1); } });
   $('#qrev')?.addEventListener('change', e => { const f = e.target.files[0]; if (!f) return;
     if (!confirm(`Upload revisi "${f.name}"?\nSemua baris akan diganti isi file ini. Versi sekarang (Rev.${q.revision || 0}) disimpan di riwayat.\nAnda akan dibawa ke form untuk cek lalu Simpan.`)) { e.target.value = ''; return; }
     window.__revFile = f; location.hash = '#penawaran-edit-' + id; });
@@ -1260,14 +1269,16 @@ async function viewEstimate(id) {
   const { data: e, error } = await sb.from('v_estimate_list').select('*').eq('id', id).single(); if (error) return toast(errMsg(error), 1);
   const act = ['baru', 'diproses'].includes(e.status) && can('sales', 'finance', 'penawaran');
   app.innerHTML = `<div class="bar"><button onclick="history.back()">← Kembali</button><button id="dl">⬇ Download file estimasi</button>
-    ${act ? `<a class="btn pri" href="#penawaran-baru-est${id}">Buat penawaran dari estimasi ini</a>${e.status === 'baru' ? '<button id="proc">Tandai diproses</button>' : ''}<button class="danger" id="cancel">Batal</button>` : ''}
+    ${act ? `<label class="btn pri" style="cursor:pointer">⬆ Upload hasil revisi → jadi penawaran<input type="file" id="up" accept=".xlsx,.xls" hidden></label><a class="btn" href="#penawaran-baru-est${id}">Buat penawaran dari file asli</a>${e.status === 'baru' ? '<button id="proc">Tandai diproses</button>' : ''}<button class="danger" id="cancel">Batal</button>` : ''}
     ${e.quotation_id ? `<a class="btn pri" href="#penawaran-${e.quotation_id}">Penawaran ${esc(e.quo_no)}</a>` : ''}</div>
   <div class="card"><h1 style="margin:0">${esc(e.title)}</h1><p><span class="pill p-${e.status === 'jadi_penawaran' ? 'paid' : e.status === 'batal' ? 'void' : 'open'}">${EST[e.status]}</span></p>
   <table><tbody><tr><td class="muted">File</td><td>${esc(e.file_name || '')}</td></tr><tr><td class="muted">Customer</td><td>${esc(e.customer || '-')}</td></tr><tr><td class="muted">Proyek</td><td>${esc(e.project_name || '-')}</td></tr>
   <tr><td class="muted">Untuk sales</td><td>${esc(e.assigned_to || '-')}</td></tr><tr><td class="muted">Dari</td><td>${esc(e.created_by_name || '-')} · ${fdate(e.created_at.slice(0, 10))}</td></tr>
   <tr><td class="muted">Catatan</td><td style="white-space:pre-line">${esc(e.note || '-')}</td></tr></tbody></table>
-  <p class="muted">Alur: download file → olah di Excel (harga, TBQ, margin) → <b>Buat penawaran dari estimasi ini</b> → impor file hasil olahan (atau file asli) → simpan.</p></div>`;
-  $('#dl').onclick = () => openDoc(e.file_path);
+  <p class="muted">Alur: <b>⬇ Download</b> → revisi di Excel (harga, TBQ, margin) → <b>⬆ Upload hasil revisi</b> → cek → Simpan. Penawaran tercetak dengan harga total per panel, tanpa harga satuan (bisa diubah di halaman penawaran).</p></div>`;
+  $('#dl').onclick = async () => { await openDoc(e.file_path, e.file_name || 'estimasi.xlsx');
+    if (act && e.status === 'baru') { await sb.rpc('set_estimate_status', { p_id: id, p_status: 'diproses' }); } };
+  $('#up')?.addEventListener('change', ev => { const f = ev.target.files[0]; if (!f) return; window.__revFile = f; location.hash = '#penawaran-baru-est' + id; });
   $('#proc')?.addEventListener('click', async () => { const { error } = await sb.rpc('set_estimate_status', { p_id: id, p_status: 'diproses' }); if (error) return toast(errMsg(error), 1); viewEstimate(id); });
   $('#cancel')?.addEventListener('click', async () => { if (!confirm('Batalkan estimasi ini?')) return; const { error } = await sb.rpc('set_estimate_status', { p_id: id, p_status: 'batal' }); if (error) return toast(errMsg(error), 1); viewEstimate(id); });
 }
