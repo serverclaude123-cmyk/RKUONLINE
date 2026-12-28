@@ -802,12 +802,14 @@ async function fillProjects() { const dl = $('#projlist'); if (dl) dl.innerHTML 
 async function viewStock() {
   app.innerHTML = `<h1>Stok barang</h1>
   <div class="bar"><input id="q" type="search" placeholder="Cari SKU / nama barang (boleh beberapa kata, mis. key switch fort)" style="flex:1">
-  <select id="f"><option value="">Semua item stok</option><option value="pos">Ada stok</option><option value="neg">Stok minus</option><option value="zero">Stok 0</option></select></div>
+  <select id="f"><option value="">Semua item stok</option><option value="pos">Ada stok</option><option value="neg">Stok minus</option><option value="zero">Stok 0</option><option value="svc">Jasa / non-stok (wiring, ongkir, dll)</option></select></div>
   <div class="kpis" id="k"></div>
   <div class="scroll card" style="padding:0"><table><thead><tr><th>SKU</th><th>Deskripsi</th><th class="num">Qty</th><th class="num">HPP rata2</th><th class="num">Nilai</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
   let h;
   const load = async () => {
-    let q = sb.from('v_item_stock').select('id,sku,description,avg_cost,qty_on_hand').eq('kind', 'inventory').eq('is_active', true).order('sku').limit(300);
+    const svc = $('#f').value === 'svc';
+    let q = sb.from('v_item_stock').select('id,sku,description,avg_cost,qty_on_hand').eq('is_active', true).order('sku').limit(300);
+    q = svc ? q.neq('kind', 'inventory') : q.eq('kind', 'inventory');
     const t = $('#q').value.trim().replace(/[,()%]/g, ' ');
     for (const w of t.split(/\s+/).filter(Boolean)) q = q.or(`sku.ilike.%${w}%,description.ilike.%${w}%`);   // tiap kata harus ada, urutan bebas
     const f = $('#f').value; if (f === 'pos') q = q.gt('qty_on_hand', 0); else if (f === 'neg') q = q.lt('qty_on_hand', 0); else if (f === 'zero') q = q.eq('qty_on_hand', 0);
@@ -831,6 +833,7 @@ async function viewStockCard(id) {
   if (error) return toast(errMsg(error), 1);
   const SRC = { OPENING: 'Saldo awal (QB)', INVOICE: 'Invoice (keluar)', INVOICE_ADJ: 'Koreksi invoice', BILL: 'Bill vendor (masuk)', ADJUST: 'Penyesuaian', BUILD: 'Rakitan' };
   const QK = { invoice: 'Invoice', bill: 'Bill', adj: 'Penyesuaian' };
+  if (it.kind !== 'inventory') return viewServiceCard(it, QK);
   app.innerHTML = `<div class="bar"><button onclick="history.back()">← Kembali</button></div>
   <div class="card"><h1 style="margin:0">${esc(it.sku)}</h1><div class="muted">${esc(it.description || '')}</div>
   <div class="kpis" style="margin-top:12px"><div class="card kpi"><div class="l">Stok sekarang</div><div class="v"${it.qty_on_hand < 0 ? ' style="color:var(--bad)"' : ''}>${Number(it.qty_on_hand).toLocaleString('id-ID')}</div></div>
@@ -850,6 +853,33 @@ async function viewStockCard(id) {
   $('#qh').innerHTML = (qh || []).map(r => `<tr class="click" onclick="location.hash='#qb-${esc(r.txn_id)}'"><td>${fdate(r.doc_date)}</td><td>${QK[r.kind] || r.kind}</td><td>${esc(r.doc_no || '')}</td><td>${esc(r.contact_name || '')}</td>
     <td class="num">${r.qty > 0 ? Number(r.qty).toLocaleString('id-ID') : ''}</td><td class="num">${r.qty < 0 ? Number(-r.qty).toLocaleString('id-ID') : ''}</td><td class="num">${r.rate != null ? rp(r.rate) : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Tidak ada riwayat di arsip QuickBooks</td></tr>';
   $('#qc').textContent = (qh || []).length >= 300 ? '300 transaksi terbaru ditampilkan.' : '';
+}
+
+// kartu item jasa / non-stok: daftar transaksi (sistem baru + arsip QB)
+async function viewServiceCard(it, QK) {
+  app.innerHTML = `<div class="bar"><button onclick="history.back()">← Kembali</button></div>
+  <div class="card"><h1 style="margin:0">${esc(it.sku)}</h1><div class="muted">${esc(it.description || '')} · <span class="pill p-open">jasa / non-stok</span></div></div>
+  <h2>Transaksi di sistem baru</h2>
+  <div class="bar"><input id="fq" type="search" placeholder="Filter customer / proyek / no. invoice" style="flex:1"></div>
+  <div class="scroll card" style="padding:0"><table><thead><tr><th>Tanggal</th><th>No. invoice</th><th>Customer</th><th>Proyek</th><th>Keterangan</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody id="nl"><tr><td colspan="8" class="muted">Memuat…</td></tr></tbody></table></div><p class="muted" id="nc"></p>
+  <h2>Riwayat QuickBooks (arsip)</h2>
+  <div class="scroll card" style="padding:0"><table><thead><tr><th>Tanggal</th><th>Jenis</th><th>No.</th><th>Customer / vendor</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody id="qh"><tr><td colspan="7" class="muted">Memuat…</td></tr></tbody></table></div><p class="muted" id="qc"></p>`;
+  const [{ data: nl, error: e1 }, { data: qh }] = await Promise.all([
+    sb.from('sales_invoice_line').select('description,qty,price,amount,inv:invoice_id(id,inv_no,inv_date,status,project_name,cust:customer_id(name))').eq('item_id', it.id).limit(1000),
+    sb.from('v_item_qb_history').select('*').eq('sku', it.sku).order('doc_date', { ascending: false }).limit(1000)]);
+  if (e1) toast(errMsg(e1), 1);
+  const rows = (nl || []).filter(r => r.inv && r.inv.status !== 'void').sort((a, b) => (b.inv.inv_date || '').localeCompare(a.inv.inv_date || ''));
+  const qrows = qh || [];
+  const draw = () => { const f = $('#fq').value.toLowerCase().trim();
+    const m = t => !f || t.toLowerCase().includes(f);
+    const a = rows.filter(r => m([r.inv.inv_no, r.inv.cust?.name, r.inv.project_name, r.description].join(' ')));
+    $('#nl').innerHTML = a.map(r => `<tr class="click" onclick="location.hash='#inv-${r.inv.id}'"><td>${fdate(r.inv.inv_date)}</td><td>${esc(r.inv.inv_no)}</td><td>${esc(r.inv.cust?.name || '')}</td><td>${esc(r.inv.project_name || '')}</td><td>${esc(r.description || '')}</td><td class="num">${fnum(r.qty)}</td><td class="num">${rp(r.price)}</td><td class="num">${rp(r.amount)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Belum ada transaksi</td></tr>';
+    $('#nc').textContent = a.length ? `${a.length} baris · total Rp ${rp(a.reduce((t, r) => t + Number(r.amount), 0))}` : '';
+    const b = qrows.filter(r => m([r.doc_no, r.contact_name].join(' ')));
+    $('#qh').innerHTML = b.map(r => `<tr class="click" onclick="location.hash='#qb-${esc(r.txn_id)}'"><td>${fdate(r.doc_date)}</td><td>${QK[r.kind] || r.kind}</td><td>${esc(r.doc_no || '')}</td><td>${esc(r.contact_name || '')}</td><td class="num">${fnum(Math.abs(r.qty || 0))}</td><td class="num">${r.rate != null ? rp(r.rate) : ''}</td><td class="num">${r.amount != null ? rp(Math.abs(r.amount)) : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Tidak ada riwayat di arsip QB</td></tr>';
+    $('#qc').textContent = (b.length ? `${b.length} baris` : '') + (qrows.length >= 1000 ? ' · 1000 transaksi terbaru ditampilkan' : '');
+  };
+  $('#fq').addEventListener('input', draw); draw();
 }
 
 // ================= PENAWARAN -> PO CUSTOMER -> INVOICE =================
