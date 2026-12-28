@@ -133,6 +133,7 @@ async function viewInvoices(customerId) {
   };
   serverSort($('#th'), so, load);
   ['st', 'd1', 'd2'].forEach(i => $('#' + i).addEventListener('change', load));
+  if (window.__preSearch) { $('#q').value = window.__preSearch; $('#st').value = ''; window.__preSearch = null; }
   $('#q').addEventListener('input', () => { if ($('#q').value.trim() && $('#st').value === 'open') $('#st').value = ''; clearTimeout(t); t = setTimeout(load, 300); });
   $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-k]'); if (tr) location.hash = tr.dataset.k[0] === 'q' ? '#qb-' + tr.dataset.k.slice(1) : '#inv-' + tr.dataset.k; });
   load();
@@ -435,6 +436,7 @@ async function viewBank(accId) {
   <div class="scroll card" style="padding:0"><table><thead><tr><th>Rekening</th><th class="num">Saldo</th><th>Transaksi terakhir</th></tr></thead><tbody id="bl">
   ${list.map(b => `<tr class="click${b.id === accId ? ' on' : ''}" data-b="${b.id}"><td><b>${esc(b.full_name)}</b>${b.is_active ? '' : ' <span class="pill p-void">nonaktif</span>'}</td><td class="num">${rp(b.saldo)}</td><td>${fdate(b.last_txn)}</td></tr>`).join('')}
   </tbody></table></div><div id="mut"></div>
+<div id="dlg"></div>
   <p class="muted" style="font-size:13px">Saldo = buku besar. Mutasi bertanda QB adalah riwayat dari QuickBooks (hanya baca); setelahnya transaksi di aplikasi ini.</p>`;
   $('#bl').addEventListener('click', e => { const tr = e.target.closest('[data-b]'); if (tr) location.hash = '#bank-' + tr.dataset.b; });
   if (!accId) return;
@@ -451,10 +453,11 @@ async function viewBank(accId) {
     if ($('#m3').value) q = q.eq('checked', $('#m3').value === '1');
     const { data, error } = await q; if (error) return toast(errMsg(error), 1);
     const ck = r => `<td style="text-align:center"><input type="checkbox" class="bck" data-p="${r.part}" data-o="${r.ord}"${r.checked ? ' checked' : ''}${isFin() ? '' : ' disabled'} title="${r.checked ? esc('Diperiksa ' + (r.checked_by_name || '') + ' · ' + new Date(r.checked_at).toLocaleString('id-ID')) : 'Belum diperiksa'}"></td>`;
-    $('#mt').innerHTML = data.map(r => `<tr${r.checked ? ' style="background:#f0faf3"' : ''}>${ck(r)}<td>${fdate(r.jdate)}</td><td>${r.source === 'QB' ? esc(QBT[r.txn_type] || r.txn_type || '') + ' <span class="pill p-void">QB</span>' : esc(SRC[r.source] || r.source)}</td><td>${esc(r.ref_no || '')}</td><td>${esc([r.contact, r.memo].filter(Boolean).join(' · '))}</td><td>${esc(r.source === 'OPENING' ? 'Saldo per 16/12/2026 dari QuickBooks' : (r.lawan || ''))}</td><td class="num">${Number(r.masuk) ? rp(r.masuk) : ''}</td><td class="num">${Number(r.keluar) ? rp(r.keluar) : ''}</td><td class="num">${rp(r.saldo_berjalan)}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">Belum ada mutasi</td></tr>';
+    $('#mt').innerHTML = data.map(r => `<tr class="click" data-p="${r.part}" data-o="${r.ord}" title="Klik untuk lihat invoice / bill / PO terkait"${r.checked ? ' style="background:#f0faf3"' : ''}>${ck(r)}<td>${fdate(r.jdate)}</td><td>${r.source === 'QB' ? esc(QBT[r.txn_type] || r.txn_type || '') + ' <span class="pill p-void">QB</span>' : esc(SRC[r.source] || r.source)}</td><td>${esc(r.ref_no || '')}</td><td>${esc([r.contact, r.memo].filter(Boolean).join(' · '))}</td><td>${esc(r.source === 'OPENING' ? 'Saldo per 16/12/2026 dari QuickBooks' : (r.lawan || ''))}</td><td class="num">${Number(r.masuk) ? rp(r.masuk) : ''}</td><td class="num">${Number(r.keluar) ? rp(r.keluar) : ''}</td><td class="num">${rp(r.saldo_berjalan)}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">Belum ada mutasi</td></tr>';
     const nck = data.filter(r => r.checked).length;
     $('#mc').textContent = (data.length >= 300 ? 'Menampilkan 300 terbaru — persempit tanggal.' : `${data.length} mutasi`) + ` · ${nck} sudah diperiksa, ${data.length - nck} belum`;
   };
+  $('#mt').addEventListener('click', e => { if (e.target.closest('.bck')) return; const tr = e.target.closest('tr[data-o]'); if (tr) bankTxnDialog(+tr.dataset.p, +tr.dataset.o); });
   $('#mt').addEventListener('change', async e => {
     const c = e.target.closest('.bck'); if (!c) return;
     const { error } = await sb.rpc('set_bank_check', { p_part: +c.dataset.p, p_ref: +c.dataset.o, p_checked: c.checked });
@@ -464,6 +467,40 @@ async function viewBank(accId) {
   });
   ['m1', 'm2', 'm3'].forEach(i => $('#' + i).addEventListener('change', load));
   load(); $('#mut').scrollIntoView({ behavior: 'smooth' });
+}
+
+// popup detail transaksi bank: invoice (uang masuk) / bill + PO (bayar vendor)
+async function bankTxnDialog(part, ord) {
+  const dlg = $('#dlg'); dlg.innerHTML = '<div class="card" style="margin-top:16px">Memuat…</div>';
+  const { data: d, error } = await sb.rpc('bank_txn_detail', { p_part: part, p_ord: ord });
+  if (error) { dlg.innerHTML = ''; return toast(errMsg(error), 1); }
+  const goto = (h, extra) => `<a href="${h}" onclick="${extra || ''}">`;
+  const SRC = { PAYMENT_IN: 'Terima pembayaran customer', PAYMENT_OUT: 'Bayar vendor', BANK: 'Uang masuk / keluar lain', TRANSFER: 'Transfer antar rekening', OPENING: 'Saldo awal', MANUAL: 'Jurnal' };
+  let body = '';
+  if (d.kind === 'qb') {
+    const nm = d.name || '';
+    body = `<table><tbody><tr><td class="muted">Tanggal</td><td>${fdate(d.date)}</td></tr><tr><td class="muted">Jenis (QB)</td><td>${esc(d.type || '')}</td></tr><tr><td class="muted">No. ref</td><td>${esc(d.ref || '')}</td></tr>
+      <tr><td class="muted">Nama</td><td>${esc(nm)}</td></tr><tr><td class="muted">Keterangan</td><td>${esc(d.memo || '')}</td></tr><tr><td class="muted">Akun lawan</td><td>${esc(d.split || '')}</td></tr><tr><td class="muted">Jumlah</td><td><b>Rp ${rp(Math.abs(d.amount))}</b> ${d.amount >= 0 ? '(masuk)' : '(keluar)'}</td></tr></tbody></table>
+      <p class="muted">Riwayat QuickBooks tidak menyimpan invoice/bill yang dibayar oleh transaksi ini.${nm ? ' Cari dokumen atas nama ini:' : ''}</p>
+      ${nm ? `<p class="bar"><button type="button" id="qi">Cari invoice "${esc(nm)}"</button><button type="button" id="qp">Cari PO "${esc(nm)}"</button></p>` : ''}`;
+  } else {
+    const p = d.payment, inv = d.invoices || [], bills = d.bills || [];
+    body = `<table><tbody><tr><td class="muted">Tanggal</td><td>${fdate(d.date)}${d.void ? ' <span class="pill p-void">batal</span>' : ''}</td></tr><tr><td class="muted">Jenis</td><td>${esc(SRC[d.source] || d.source)}</td></tr>
+      ${p ? `<tr><td class="muted">${p.direction === 'in' ? 'Customer' : 'Vendor'}</td><td><b>${esc(p.contact || '')}</b></td></tr><tr><td class="muted">Jumlah</td><td><b>Rp ${rp(p.amount)}</b></td></tr>` : ''}
+      ${d.bank ? `<tr><td class="muted">Jumlah</td><td><b>Rp ${rp(d.bank.amount)}</b>${d.bank.contact ? ' · ' + esc(d.bank.contact) : ''}</td></tr>` : ''}
+      ${d.ref || p?.ref ? `<tr><td class="muted">No. ref</td><td>${esc(d.ref || p.ref)}</td></tr>` : ''}${d.memo ? `<tr><td class="muted">Keterangan</td><td>${esc(d.memo)}</td></tr>` : ''}</tbody></table>`;
+    if (inv.length) body += `<h3>Invoice yang dibayar</h3><div class="scroll"><table><thead><tr><th>No. invoice</th><th>Tanggal</th><th>Proyek / PO customer</th><th class="num">Total</th><th class="num">Dibayar di sini</th><th class="num">Sisa</th></tr></thead><tbody>
+      ${inv.map(x => `<tr class="click" onclick="location.hash='#inv-${x.id}'"><td><b>${esc(x.no)}</b></td><td>${fdate(x.date)}</td><td>${esc([x.project, x.po_customer && 'PO ' + x.po_customer].filter(Boolean).join(' · '))}</td><td class="num">${rp(x.total)}</td><td class="num"><b>${rp(x.applied)}</b></td><td class="num">${rp(x.total - x.paid)}</td></tr>`).join('')}</tbody></table></div>`;
+    if (bills.length) body += `<h3>Bill vendor yang dibayar</h3><div class="scroll"><table><thead><tr><th>No. bill</th><th>Tanggal</th><th>PO</th><th class="num">Total</th><th class="num">Dibayar di sini</th><th class="num">Sisa</th></tr></thead><tbody>
+      ${bills.map(x => `<tr><td><a href="#bill-${x.id}"><b>${esc(x.no)}</b></a></td><td>${fdate(x.date)}</td><td>${(x.pos || []).map(o => `<a href="#po-${o.id}">${esc(o.no)}</a>${o.project ? ` <small class="muted">${esc(o.project)}</small>` : ''}`).join('<br>') || '<span class="muted">tanpa PO</span>'}</td><td class="num">${rp(x.total)}</td><td class="num"><b>${rp(x.applied)}</b></td><td class="num">${rp(x.total - x.paid)}</td></tr>`).join('')}</tbody></table></div>`;
+    if (p && Number(p.unapplied) > 0) body += `<p style="color:var(--bad)"><b>Rp ${rp(p.unapplied)} belum dialokasikan</b> ke ${p.direction === 'in' ? 'invoice (uang muka / kelebihan bayar)' : 'bill (uang muka ke vendor)'}.</p>`;
+    if (p && !inv.length && !bills.length && !Number(p.unapplied)) body += '<p class="muted">Tidak ada dokumen terkait.</p>';
+    if (!p && d.lines) body += `<h3>Jurnal</h3><table><thead><tr><th>Akun</th><th>Keterangan</th><th class="num">Debit</th><th class="num">Kredit</th></tr></thead><tbody>${d.lines.map(l => `<tr><td>${esc(l.acc)}</td><td>${esc([l.contact, l.memo].filter(Boolean).join(' · '))}</td><td class="num">${Number(l.debit) ? rp(l.debit) : ''}</td><td class="num">${Number(l.credit) ? rp(l.credit) : ''}</td></tr>`).join('')}</tbody></table>`;
+  }
+  dlg.innerHTML = `<div class="card" style="margin-top:16px"><div class="bar" style="margin:0"><h2 style="margin:0;flex:1">Detail transaksi</h2><button type="button" id="dx">✕ Tutup</button></div>${body}</div>`;
+  $('#dx').onclick = () => dlg.innerHTML = '';
+  $('#qi')?.addEventListener('click', () => { window.__preSearch = d.name; location.hash = '#invoice'; });
+  $('#qp')?.addEventListener('click', () => { window.__preSearch = d.name; location.hash = '#po'; });
 }
 
 // ================= TAHAP 2-3: bank transaksi, pembelian, hutang =================
@@ -567,6 +604,7 @@ async function viewPOs() {
     $('#cnt').textContent = data.length >= 200 ? '200 baris pertama sesuai urutan — persempit tanggal/pencarian' : `${data.length} PO · total Rp ${rp(data.reduce((x, r) => x + Number(r.total || 0), 0))}`;
   };
   serverSort($('#th'), so, load); ['d1', 'd2'].forEach(i => $('#' + i).addEventListener('change', load));
+  if (window.__preSearch) { $('#q').value = window.__preSearch; $('#st').value = ''; window.__preSearch = null; }
   let h; $('#q').addEventListener('input', () => { if ($('#q').value.trim() && ['open', 'act'].includes($('#st').value)) $('#st').value = ''; clearTimeout(h); h = setTimeout(load, 300); }); $('#st').addEventListener('change', load);
   $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-i]'); if (tr) location.hash = tr.dataset.i[0] === 'q' ? '#qb-' + tr.dataset.i.slice(1) : '#po-' + tr.dataset.i; });
   load();
