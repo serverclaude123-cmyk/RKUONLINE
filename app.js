@@ -27,7 +27,7 @@ async function fetchAll(q) { // ambil semua baris (lewati batas 1000)
   return out;
 }
 async function customers() { return cache.cust ??= await fetchAll(() => sb.from('contact').select('id,name,company,address,npwp,terms_days').eq('kind', 'customer').eq('is_active', true).order('name')); }
-async function items() { return cache.items ??= await fetchAll(() => sb.from('v_item_stock').select('id,sku,description,kind,sales_price,avg_cost,qty_on_hand').eq('is_active', true).order('sku')); }
+async function items() { return cache.items ??= await fetchAll(() => sb.from('v_item_stock').select('id,sku,description,kind,sales_price,avg_cost,qty_on_hand,purchase_cost,uom').eq('is_active', true).order('sku')); }
 async function banks() { return cache.banks ??= (await sb.from('account').select('id,full_name').eq('type', 'Bank').eq('is_active', true).order('full_name')).data || []; }
 
 // ---------------- autocomplete ----------------
@@ -150,7 +150,7 @@ async function viewNewInvoice(editId, fromPo) {
   <p style="margin:8px 0"><button type="button" id="newc">+ Customer baru</button></p>
   <h2>Barang / jasa</h2>
   <div class="scroll"><table class="lines"><thead><tr><th style="min-width:260px">Item (kosongkan untuk jasa)</th><th style="min-width:200px">Deskripsi</th><th class="num">Qty</th><th class="num">Harga satuan (Rp)</th><th class="num">Jumlah</th><th title="Baris ini tidak dikenai PPN (mis. ongkir)">Tanpa PPN</th><th></th></tr></thead><tbody id="ln"></tbody></table></div>
-  <p><button type="button" id="add">+ Baris</button> <button type="button" id="addn" title="Baris teks saja: tidak masuk stok, tidak masuk pembukuan">+ Catatan</button></p>
+  <p><button type="button" id="add">+ Baris</button> <button type="button" id="addn" title="Baris teks saja: tidak masuk stok, tidak masuk pembukuan">+ Catatan</button> <button type="button" id="newit" title="Barang/jasa yang belum ada di daftar item">+ Item baru</button></p>
   <div class="grid2"><div>
     <label><span><input type="checkbox" id="ppn" checked style="min-height:auto"> Kena PPN 11%</span></label>
     <label>Diskon (Rp)<input id="disc" inputmode="numeric" value="0"></label>
@@ -237,6 +237,7 @@ async function viewNewInvoice(editId, fromPo) {
   } else addLine();
   calc();
   $('#add').onclick = () => addLine(); $('#addn').onclick = () => addNote(); fillProjects();
+  $('#newit').onclick = () => itemDialog(it => { fillNewItem(tb, ':scope > tr.ln', addLine, it, Number(it.sales_price) || 0); calc(); });
   sb.from('v_invoice_all').select('inv_no').order('inv_date', { ascending: false }).order('inv_no', { ascending: false }).limit(3)
     .then(({ data }) => { if (data?.length) $('#lastno').textContent = 'Terakhir: ' + data.map(r => r.inv_no).join(', '); }); ['ppn', 'disc'].forEach(i => $('#' + i).addEventListener('input', calc));
   autocomplete($('#cust'), customers, x => ({ main: x.name, sub: x.address || '', text: x.name + ' ' + (x.company || '') }), x => { if (x.terms_days != null) $('#terms').value = x.terms_days; });
@@ -284,6 +285,37 @@ function customerDialog(done) {
     if (error) return toast(errMsg(error).includes('duplicate') ? 'Nama customer sudah ada' : errMsg(error), 1);
     cache.cust = null; dlg.innerHTML = ''; toast('Customer ditambahkan'); done({ id: data, name });
   });
+}
+
+// ---- item / barang baru (belum ada di QB) ----
+function itemDialog(done, kind = 'inventory') {
+  let dlg = $('#dlg'); if (!dlg) { dlg = document.createElement('div'); dlg.id = 'dlg'; app.appendChild(dlg); }
+  dlg.innerHTML = `<div class="card" style="margin-top:16px"><h2 style="margin-top:0">Item baru</h2><form id="itf" class="grid2" autocomplete="off">
+  <label>Kode item / SKU *<input id="isk" required maxlength="60" placeholder="mis. SCH A9F74116 (merk + part no)"><small class="muted" id="iskw"></small></label>
+  <label>Nama / deskripsi *<input id="ids" required placeholder="mis. Schneider iK60N 1P 16A C"></label>
+  <label>Jenis<select id="ikd"><option value="inventory">Barang stok</option><option value="service">Jasa / non-stok</option></select></label>
+  <label>Satuan<input id="ium" value="pcs" list="uomlist"><datalist id="uomlist"><option>pcs</option><option>unit</option><option>set</option><option>m</option><option>roll</option><option>box</option><option>lot</option><option>ls</option></datalist></label>
+  <label>Harga jual (Rp)<input id="isp" class="num" inputmode="decimal" value="0"></label>
+  <label>Harga beli terakhir (Rp)<input id="ipc" class="num" inputmode="decimal" value="0"></label>
+  <p style="grid-column:1/-1" class="muted">Stok awal 0. Stok bertambah lewat Bill vendor; HPP rata-rata dihitung otomatis dari bill.</p>
+  <p><button class="pri">Simpan item</button> <button type="button" id="ix">Batal</button></p></form></div>`;
+  $('#ikd').value = kind; $('#ix').onclick = () => dlg.innerHTML = ''; $('#isk').focus(); dlg.scrollIntoView({ behavior: 'smooth' });
+  $('#isk').addEventListener('input', async () => { const v = $('#isk').value.trim().toUpperCase(); if (v.length < 3) { $('#iskw').textContent = ''; return; }
+    const ws = v.split(/\s+/), hit = (await items()).filter(x => ws.every(w => (x.sku + ' ' + (x.description || '')).toUpperCase().includes(w))).slice(0, 3);
+    $('#iskw').innerHTML = hit.length ? '⚠ Mirip yang sudah ada: ' + hit.map(x => `<b>${esc(x.sku)}</b>`).join(', ') + ' — cek dulu supaya tidak dobel' : ''; });
+  $('#itf').addEventListener('submit', async e => {
+    e.preventDefault(); e.stopPropagation();
+    const { data, error } = await sb.rpc('upsert_item', { p_id: null, p_sku: $('#isk').value, p_description: $('#ids').value, p_kind: $('#ikd').value, p_uom: $('#ium').value,
+      p_sales_price: num($('#isp').value), p_purchase_cost: num($('#ipc').value), p_brand: null });
+    if (error) return toast(errMsg(error), 1);
+    cache.items = null; const it = (await items()).find(x => x.id === data); dlg.innerHTML = ''; toast('Item ' + (it?.sku || '') + ' ditambahkan'); done(it || { id: data });
+  });
+}
+// isi item baru ke baris: pakai baris kosong terakhir kalau ada, kalau tidak tambah baris
+function fillNewItem(tb, sel, add, it, price) {
+  const last = [...tb.querySelectorAll(sel)].pop();
+  if (last && !$('.it', last).dataset.id && !$('.ds', last).value.trim()) { last._sub?.remove(); last.remove(); }
+  add({ item_id: it.id, sku: it.sku, description: it.description || it.sku, qty: 1, price });
 }
 
 // ---------------- detail invoice (+ cetak) ----------------
@@ -583,7 +615,7 @@ async function viewNewPO(editId) {
   <label style="grid-column:1/-1">Catatan<input id="memo"></label></div>
   <p style="margin:8px 0"><button type="button" id="newv">+ Vendor baru</button></p>
   <h2>Barang</h2><div class="scroll"><table class="lines"><thead><tr><th style="min-width:260px">Item</th><th style="min-width:200px">Deskripsi</th><th class="num">Qty</th><th class="num">Harga beli (Rp)</th><th class="num">Jumlah</th><th></th></tr></thead><tbody id="ln"></tbody></table></div>
-  <p><button type="button" id="add">+ Baris</button></p>
+  <p><button type="button" id="add">+ Baris</button> <button type="button" id="newit">+ Item baru</button></p>
   <div class="grid2"><label><span><input type="checkbox" id="ppn" checked style="min-height:auto"> Harga belum termasuk PPN 11%</span></label><div class="tot" id="tot"></div></div>
   <p class="right"><button class="pri" id="save">Simpan PO</button></p></form><div id="dlg"></div>`;
   const tb = $('#ln');
@@ -604,6 +636,7 @@ async function viewNewPO(editId) {
   } else add();
   calc();
   $('#add').onclick = () => add(); $('#ppn').addEventListener('input', calc); fillProjects();
+  $('#newit').onclick = () => itemDialog(it => { fillNewItem(tb, ':scope > tr', add, it, Number(it.purchase_cost) || 0); calc(); });
   sb.from('v_po_all').select('po_no').order('po_date', { ascending: false }).order('po_no', { ascending: false }).limit(3)
     .then(({ data }) => { if (data?.length) $('#lastpo').textContent = 'Terakhir: ' + data.map(r => r.po_no).join(', '); });
   autocomplete($('#ven'), vendors, x => ({ main: x.name, sub: x.address || '', text: x.name }), () => {});
@@ -663,7 +696,7 @@ async function viewNewBill(poId) {
   <label style="grid-column:1/-1">Catatan<input id="memo"></label></div>
   <p style="margin:8px 0"><button type="button" id="newv">+ Vendor baru</button> <span id="poinfo" class="muted"></span></p>
   <h2>Barang</h2><div class="scroll"><table class="lines"><thead><tr><th style="min-width:260px">Item</th><th style="min-width:200px">Deskripsi</th><th class="num">Qty datang</th><th class="num">Harga beli (Rp)</th><th class="num">Jumlah</th><th></th></tr></thead><tbody id="ln"></tbody></table></div>
-  <p><button type="button" id="add">+ Baris barang</button></p>
+  <p><button type="button" id="add">+ Baris barang</button> <button type="button" id="newit">+ Item baru</button></p>
   <h2>Biaya lain (ongkir, jasa, dll.)</h2><div class="scroll"><table class="lines"><thead><tr><th style="min-width:240px">Akun biaya</th><th style="min-width:200px">Keterangan</th><th class="num">Jumlah (Rp)</th><th></th></tr></thead><tbody id="ex"></tbody></table></div>
   <p><button type="button" id="addx">+ Baris biaya</button></p>
   <div class="grid2"><label><span><input type="checkbox" id="ppn" checked style="min-height:auto"> Ada PPN masukan 11% (faktur pajak)</span></label><div class="tot" id="tot"></div></div>
@@ -676,6 +709,7 @@ async function viewNewBill(poId) {
     tr.innerHTML = `<td><select class="xacc">${accSelect(ac, ['Expense', 'OtherExpense', 'CostOfGoodsSold', 'FixedAsset', 'OtherCurrentAsset'])}</select></td><td><input class="xd"></td><td><input class="xa num" inputmode="numeric" value="0"></td><td><button type="button" class="danger rm">✕</button></td>`;
     ex.appendChild(tr); $('.rm', tr).onclick = () => { tr.remove(); calc(); }; tr.addEventListener('input', calc); };
   $('#add').onclick = () => add(); $('#addx').onclick = addX; $('#ppn').addEventListener('input', calc);
+  $('#newit').onclick = () => itemDialog(it => { fillNewItem(tb, ':scope > tr', add, it, Number(it.purchase_cost) || 0); calc(); });
   const ven = $('#ven');
   autocomplete(ven, vendors, x => ({ main: x.name, sub: x.address || '', text: x.name }), x => { if (x.terms_days != null) $('#terms').value = x.terms_days; });
   $('#newv').onclick = () => vendorDialog(v => { ven.value = v.name; ven.dataset.id = v.id; });
@@ -821,7 +855,7 @@ async function fillProjects() { const dl = $('#projlist'); if (dl) dl.innerHTML 
 
 // ---------- stok & kartu stok (trace inventory) ----------
 async function viewStock() {
-  app.innerHTML = `<h1>Stok barang</h1>
+  app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Stok barang</h1>${can('sales', 'finance', 'purchasing') ? '<button class="pri" id="newit">+ Item baru</button>' : ''}</div>
   <div class="bar"><input id="q" type="search" placeholder="Cari SKU / nama barang (boleh beberapa kata, mis. key switch fort)" style="flex:1">
   <select id="f"><option value="">Semua item (barang + jasa)</option><option value="pos">Ada stok</option><option value="neg">Stok minus</option><option value="zero">Stok 0</option><option value="svc">Jasa / non-stok (wiring, ongkir, dll)</option></select></div>
   <div class="kpis" id="k"></div>
@@ -847,6 +881,7 @@ async function viewStock() {
   };
   $('#q').addEventListener('input', () => { clearTimeout(h); h = setTimeout(load, 300); }); $('#f').addEventListener('change', load);
   $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-i]'); if (tr) location.hash = '#stok-' + tr.dataset.i; });
+  $('#newit')?.addEventListener('click', () => itemDialog(it => { location.hash = '#stok-' + it.id; }));
   load(); kpi();
 }
 async function viewStockCard(id) {
