@@ -420,21 +420,21 @@ function fakturHtml(inv, c, lines, S) {
 </div>`;
 }
 
-// cetakan versi TOKO (A5 mendatar, tanpa PPN/DPP, format seperti nota QB lama)
+// cetakan versi TOKO (A4 berdiri, tanpa PPN/DPP, format seperti nota QB lama)
 function tokoHtml(inv, c, lines) {
   const rows = lines.filter(l => !l.is_component && !l.is_note);
   const days = Math.round((new Date(inv.due_date) - new Date(inv.inv_date)) / 864e5);
   const syarat = inv.terms_text || (days <= 0 ? 'CBD' : `Net ${days}`);
   const fd = d => { if (!d) return ''; const t = new Date(d + 'T00:00:00'); return `${String(t.getDate()).padStart(2, '0')}/${String(t.getMonth() + 1).padStart(2, '0')}/${t.getFullYear()}`; };
   const body = rows.map(l => `<tr><td class="c">${Number(l.qty).toLocaleString('id-ID', { maximumFractionDigits: 3 })}</td><td>${esc(l.description)}</td><td class="num">${rp(l.price)}${Number(l.disc_pct) ? ` <small>(-${fnum(l.disc_pct)}%)</small>` : ''}</td><td class="num">${rp(l.amount)}</td></tr>`).join('');
-  const fill = Math.max(8, 70 - rows.length * 5);
+  const fill = Math.max(8, 170 - rows.length * 5);
   return `<div class="tk">
   <div class="tk-top"><div class="tk-boxes"><table class="tk-g"><tr><th>P.O. Number</th><th>No Invoice</th><th rowspan="2" class="tk-net">${esc(syarat)}</th><th>Jatuh Tempo</th></tr>
       <tr><td>${esc(inv.po_customer || '')}</td><td>${esc(inv.inv_no)}</td><td>${fd(inv.due_date)}</td></tr></table></div>
     <div class="tk-right"><div class="tk-date">${fd(inv.inv_date)}</div><div class="tk-cust">${esc(c?.name || '')}${c?.address && c.address !== c.name ? `<div class="tk-addr">${esc(c.address)}</div>` : ''}</div></div></div>
   <table class="tk-g tk-lines"><thead><tr><th style="width:11%">Qty</th><th>Nama Barang</th><th style="width:17%">Harga Satuan</th><th style="width:17%">Jumlah</th></tr></thead>
     <tbody>${body}<tr class="fill"><td style="height:${fill}mm"></td><td></td><td></td><td></td></tr></tbody></table>
-  <div class="tk-sum">${Number(inv.discount) ? `<span>Diskon Rp. <b class="tk-box">${rp(inv.discount)}</b></span>` : ''}${Number(inv.ppn) ? `<span>PPN Rp. <b class="tk-box">${rp(inv.ppn)}</b></span>` : ''}${Number(inv.shipping) ? `<span>Ongkir Rp. <b class="tk-box">${rp(inv.shipping)}</b></span>` : ''}<span>Jumlah Rp. <b class="tk-box">${rp(inv.total)}</b></span></div>
+  <div class="tk-sum">${Number(inv.discount) ? `<span>Diskon Rp. <b class="tk-box">${rp(inv.discount)}</b></span>` : ''}${Number(inv.shipping) ? `<span>Ongkir Rp. <b class="tk-box">${rp(inv.shipping)}</b></span>` : ''}<span>Jumlah Rp. <b class="tk-box">${rp(inv.total)}</b></span></div>
   <div class="tk-sig"><div>Tanda Terima,</div><div>Hormat Kami,</div></div>
 </div>`;
 }
@@ -453,11 +453,11 @@ async function viewInvoice(id) {
   ${can('sales', 'finance') ? '<button id="edcust" title="Alamat, NPWP, Customer No untuk cetakan">✎ Data customer</button>' : ''}
   ${inv.status === 'open' ? `<button class="pri" onclick="location.hash='#bayar-c${inv.customer_id}'">Terima pembayaran</button>` : ''}
   <button onclick="window.print()">Cetak</button>
-  <label style="flex-direction:row;align-items:center;gap:6px">Format cetak <select id="pfmt"><option value="pt">PT (Faktur Penjualan, A4)</option><option value="toko">Toko (nota, A5 mendatar)</option></select></label>
+  <label style="flex-direction:row;align-items:center;gap:6px">Format cetak <select id="pfmt"><option value="pt">PT (Faktur Penjualan, A4)</option><option value="toko">Toko (nota, A4)</option></select></label>
   ${['open', 'paid'].includes(inv.status) && can('sales', 'finance') ? `<a class="btn" href="#inv-edit-${id}">Edit invoice</a>` : ''}
   ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && can('finance') ? '<button class="danger" id="void">Batalkan invoice</button>' : ''}</div>
   <div class="print-only">${inv.print_format === 'toko' ? tokoHtml(inv, c, lines || []) : fakturHtml(inv, c, lines || [], S)}</div>
-  <style id="pgsz">@media print{@page{size:${inv.print_format === 'toko' ? 'A5 landscape' : 'A4 portrait'};margin:0}}</style>
+  <style id="pgsz">@media print{@page{size:A4 portrait;margin:0}}</style>
   <div class="card no-print">
   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
     <div><h1 style="margin:0">INVOICE</h1><div style="font-size:18px;font-weight:600">${esc(inv.inv_no)}</div>
