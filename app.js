@@ -727,11 +727,12 @@ async function viewNewPO(editId) {
     const [{ data: po, error }, { data: pl }] = await Promise.all([sb.from('v_po_list').select('*').eq('id', editId).single(),
       sb.from('purchase_order_line').select('id,item_id,description,qty,qty_received,price,item:item_id(sku)').eq('po_id', editId).order('id')]);
     if (error) return toast(errMsg(error), 1);
-    if (!['open', 'partial'].includes(po.status) || po.from_qb) { app.innerHTML = '<p class="pad">PO ini sudah selesai / dari QuickBooks dan tidak bisa diedit.</p>'; return; }
+    if (!['open', 'partial', 'closed'].includes(po.status) || po.from_qb) { app.innerHTML = '<p class="pad">PO ini tidak bisa diedit dari sini (PO pindahan QuickBooks diedit lewat dokumen arsipnya).</p>'; return; }
     $('#ttl').textContent = 'Edit PO ' + po.po_no; $('#pono').value = po.po_no; $('#ven').value = po.vendor; $('#ven').dataset.id = po.vendor_id;
     $('#d').value = po.po_date; $('#ed').value = po.expected_date || ''; $('#proj').value = po.project_name || ''; $('#memo').value = po.memo || ''; $('#ppn').checked = po.with_ppn;
     (pl || []).forEach(l => add({ po_line_id: l.id, item_id: l.item_id, sku: l.item?.sku, description: l.description, qty: l.qty, price: l.price,
       note: Number(l.qty_received) > 0 ? `Sudah diterima ${fnum(l.qty_received)} — qty tidak boleh lebih kecil, baris tidak bisa dihapus` : '' }));
+    if (po.status === 'closed') $('#ttl').insertAdjacentHTML('afterend', '<p class="muted" style="margin-top:-4px">PO ini sudah <b>selesai/ditutup</b>. Mengedit PO tidak mengubah bill atau stok yang sudah dicatat; baris yang sudah diterima tidak bisa dihapus dan qty-nya tidak boleh di bawah qty diterima. Status tetap selesai.</p>');
     if (po.status === 'partial') $('#ttl').insertAdjacentHTML('afterend', '<p class="muted" style="margin-top:-4px">Sebagian barang sudah diterima. Baris yang sudah diterima tidak bisa dihapus dan qty-nya tidak boleh di bawah qty diterima.</p>');
     $('#save').textContent = 'Simpan perubahan';
   } else add();
@@ -767,7 +768,7 @@ async function viewPO(id) {
   const act = ['open', 'partial'].includes(po.status);
   app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button>
   ${act && isBuy() ? `<a class="btn pri" href="#bill-baru-po${id}">Barang datang / catat bill</a>` : ''}<button onclick="window.print()">Cetak</button>
-  ${act && isBuy() && !po.from_qb ? `<a class="btn" href="#po-edit-${id}">Edit PO</a>` : ''}
+  ${['open', 'partial', 'closed'].includes(po.status) && isBuy() && !po.from_qb ? `<a class="btn" href="#po-edit-${id}">Edit PO</a>` : ''}
   ${act && isBuy() ? '<button id="close">Tutup PO</button>' : ''}</div>
   <div class="card"><div class="print-only"><b style="font-size:18px">${esc(C.company)}</b></div>
   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
