@@ -426,7 +426,14 @@ function tokoHtml(inv, c, lines) {
   const days = Math.round((new Date(inv.due_date) - new Date(inv.inv_date)) / 864e5);
   const syarat = inv.terms_text || (days <= 0 ? 'CBD' : `Net ${days}`);
   const fd = d => { if (!d) return ''; const t = new Date(d + 'T00:00:00'); return `${String(t.getDate()).padStart(2, '0')}/${String(t.getMonth() + 1).padStart(2, '0')}/${t.getFullYear()}`; };
-  const body = rows.map(l => `<tr><td class="c">${Number(l.qty).toLocaleString('id-ID', { maximumFractionDigits: 3 })}</td><td>${esc(l.description)}</td><td class="num">${rp(l.price)}${Number(l.disc_pct) ? ` <small>(-${fnum(l.disc_pct)}%)</small>` : ''}</td><td class="num">${rp(l.amount)}</td></tr>`).join('');
+  // harga per baris sudah termasuk PPN (dan diskon nominal dibagi rata); jumlah semua baris dipaksa = Jumlah akhir
+  const rate = Number(inv.ppn_rate) || 0, ship = Number(inv.shipping || 0), sub = Number(inv.subtotal) || 0, dfac = sub > 0 ? 1 - Number(inv.discount || 0) / sub : 1;
+  const target = r2(Number(inv.total) - ship);
+  const raw = rows.map(l => Number(l.amount) * dfac * (1 + (l.no_ppn ? 0 : rate)));
+  const rawSum = raw.reduce((t, x) => t + x, 0);
+  const amt = raw.map(x => rawSum ? r2(x * target / rawSum) : 0);
+  if (amt.length) { const diff = r2(target - amt.reduce((t, x) => t + x, 0)); const big = amt.indexOf(Math.max(...amt)); amt[big] = r2(amt[big] + diff); }
+  const body = rows.map((l, i) => `<tr><td class="c">${Number(l.qty).toLocaleString('id-ID', { maximumFractionDigits: 3 })}</td><td>${esc(l.description)}</td><td class="num">${rp(Number(l.qty) ? r2(amt[i] / Number(l.qty)) : 0)}</td><td class="num">${rp(amt[i])}</td></tr>`).join('');
   const fill = Math.max(8, 72 - rows.length * 5);
   return `<div class="tk">
   <div class="tk-top"><div class="tk-boxes"><table class="tk-g"><tr><th>P.O. Number</th><th>No Invoice</th><th rowspan="2" class="tk-net">${esc(syarat)}</th><th>Jatuh Tempo</th></tr>
@@ -434,7 +441,7 @@ function tokoHtml(inv, c, lines) {
     <div class="tk-right"><div class="tk-date">${fd(inv.inv_date)}</div><div class="tk-cust">${esc(c?.name || '')}${c?.address && c.address !== c.name ? `<div class="tk-addr">${esc(c.address)}</div>` : ''}</div></div></div>
   <table class="tk-g tk-lines"><thead><tr><th style="width:11%">Qty</th><th>Nama Barang</th><th style="width:17%">Harga Satuan</th><th style="width:17%">Jumlah</th></tr></thead>
     <tbody>${body}<tr class="fill"><td style="height:${fill}mm"></td><td></td><td></td><td></td></tr></tbody></table>
-  <div class="tk-sum">${Number(inv.discount) ? `<span>Diskon Rp. <b class="tk-box">${rp(inv.discount)}</b></span>` : ''}${Number(inv.shipping) ? `<span>Ongkir Rp. <b class="tk-box">${rp(inv.shipping)}</b></span>` : ''}<span>Jumlah Rp. <b class="tk-box">${rp(inv.total)}</b></span></div>
+  <div class="tk-sum">${Number(inv.shipping) ? `<span>Ongkir Rp. <b class="tk-box">${rp(inv.shipping)}</b></span>` : ''}<span>Jumlah Rp. <b class="tk-box">${rp(inv.total)}</b></span></div>
   <div class="tk-sig"><div>Tanda Terima,</div><div>Hormat Kami,</div></div>
 </div>`;
 }
