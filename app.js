@@ -231,9 +231,10 @@ async function viewNewInvoice(editId, fromPo) {
     const [{ data: inv, error }, { data: ls }] = await Promise.all([sb.from('sales_invoice').select('*').eq('id', editId).single(),
       sb.from('sales_invoice_line').select('id,parent_id,is_component,is_note,note_hidden,is_service,item_id,description,qty,price,no_ppn,item:item_id(sku)').eq('invoice_id', editId).order('id')]);
     if (error) return toast(errMsg(error), 1);
-    if (inv.status !== 'open') { app.innerHTML = '<p class="pad">Hanya invoice yang belum lunas yang bisa diedit.</p>'; return; }
+    if (!['open', 'paid'].includes(inv.status)) { app.innerHTML = '<p class="pad">Invoice yang dibatalkan tidak bisa diedit.</p>'; return; }
     const note = [inv.qb_txn_id ? 'Invoice pindahan QuickBooks: perubahan dicatat sebagai jurnal koreksi selisihnya (penjualan, PPN, piutang, stok).' : '',
-      Number(inv.paid) > 0 ? `Sudah dibayar Rp ${rp(inv.paid)} — total baru tidak boleh lebih kecil dari itu.` : ''].filter(Boolean).join(' ');
+      inv.status === 'paid' ? `Invoice ini sudah LUNAS (dibayar Rp ${rp(inv.paid)}). Total baru tidak boleh lebih kecil dari yang sudah dibayar; kalau total naik, invoice kembali berstatus belum lunas untuk selisihnya.`
+        : Number(inv.paid) > 0 ? `Sudah dibayar Rp ${rp(inv.paid)} — total baru tidak boleh lebih kecil dari itu.` : ''].filter(Boolean).join(' ');
     if (note) $('#ttl').insertAdjacentHTML('afterend', `<p class="muted" style="margin-top:-4px">${esc(note)}</p>`);
     const c = (await customers()).find(x => x.id === inv.customer_id);
     $('#ttl').textContent = 'Edit invoice ' + inv.inv_no; $('#invno').value = inv.inv_no; if (inv.qb_txn_id) $('#invno').disabled = true;
@@ -383,7 +384,7 @@ async function viewInvoice(id) {
   app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button>
   ${inv.status === 'open' ? `<button class="pri" onclick="location.hash='#bayar-c${inv.customer_id}'">Terima pembayaran</button>` : ''}
   <button onclick="window.print()">Cetak</button>
-  ${inv.status === 'open' && can('sales', 'finance') ? `<a class="btn" href="#inv-edit-${id}">Edit invoice</a>` : ''}
+  ${['open', 'paid'].includes(inv.status) && can('sales', 'finance') ? `<a class="btn" href="#inv-edit-${id}">Edit invoice</a>` : ''}
   ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && can('finance') ? '<button class="danger" id="void">Batalkan invoice</button>' : ''}</div>
   <div class="card">
   <div class="print-only"><b style="font-size:18px">${esc(C.company)}</b><br></div>
