@@ -427,7 +427,7 @@ function tokoHtml(inv, c, lines) {
   const syarat = inv.terms_text || (days <= 0 ? 'CBD' : `Net ${days}`);
   const fd = d => { if (!d) return ''; const t = new Date(d + 'T00:00:00'); return `${String(t.getDate()).padStart(2, '0')}/${String(t.getMonth() + 1).padStart(2, '0')}/${t.getFullYear()}`; };
   const body = rows.map(l => `<tr><td class="c">${Number(l.qty).toLocaleString('id-ID', { maximumFractionDigits: 3 })}</td><td>${esc(l.description)}</td><td class="num">${rp(l.price)}${Number(l.disc_pct) ? ` <small>(-${fnum(l.disc_pct)}%)</small>` : ''}</td><td class="num">${rp(l.amount)}</td></tr>`).join('');
-  const fill = Math.max(8, 170 - rows.length * 5);
+  const fill = Math.max(8, 72 - rows.length * 5);
   return `<div class="tk">
   <div class="tk-top"><div class="tk-boxes"><table class="tk-g"><tr><th>P.O. Number</th><th>No Invoice</th><th rowspan="2" class="tk-net">${esc(syarat)}</th><th>Jatuh Tempo</th></tr>
       <tr><td>${esc(inv.po_customer || '')}</td><td>${esc(inv.inv_no)}</td><td>${fd(inv.due_date)}</td></tr></table></div>
@@ -453,7 +453,7 @@ async function viewInvoice(id) {
   ${can('sales', 'finance') ? '<button id="edcust" title="Alamat, NPWP, Customer No untuk cetakan">✎ Data customer</button>' : ''}
   ${inv.status === 'open' ? `<button class="pri" onclick="location.hash='#bayar-c${inv.customer_id}'">Terima pembayaran</button>` : ''}
   <button onclick="window.print()">Cetak</button>
-  <label style="flex-direction:row;align-items:center;gap:6px">Format cetak <select id="pfmt"><option value="pt">PT (Faktur Penjualan, A4)</option><option value="toko">Toko (nota, A4)</option></select></label>
+  <label style="flex-direction:row;align-items:center;gap:6px">Format cetak <select id="pfmt"><option value="pt">PT (Faktur Penjualan, A4)</option><option value="toko">Toko (nota, ½ halaman A4)</option></select></label>
   ${['open', 'paid'].includes(inv.status) && can('sales', 'finance') ? `<a class="btn" href="#inv-edit-${id}">Edit invoice</a>` : ''}
   ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && can('finance') ? '<button class="danger" id="void">Batalkan invoice</button>' : ''}</div>
   <div class="print-only">${inv.print_format === 'toko' ? tokoHtml(inv, c, lines || []) : fakturHtml(inv, c, lines || [], S)}</div>
