@@ -956,16 +956,25 @@ function qbDocEdit(d, lines) {
   <p><button type="button" id="qa">+ Baris</button></p><div class="tot" id="qt"></div>
   <p class="right"><button class="pri" id="qs">Simpan perubahan arsip</button></p></form>`;
   const tb = $('#ql');
-  const calc = () => { let t = 0; [...tb.rows].forEach(r => { const q = $('.q', r).value.trim(), a = q === '' ? num($('.a', r).value) : r2(num(q.replace('.', ',')) * num($('.p', r).value)); if (q !== '') $('.a', r).value = rp(a); t += a; }); $('#qt').innerHTML = `<div class="g"><span>Total</span><span class="num">Rp ${rp(t)}</span></div>`; };
+  const orig = Number(d.total); let newTot = orig;
+  const calc = () => { let t = 0; [...tb.rows].forEach(r => { const q = $('.q', r).value.trim(), a = q === '' ? num($('.a', r).value) : r2(num(q.replace('.', ',')) * num($('.p', r).value)); if (q !== '') $('.a', r).value = rp(a); t += a; });
+    newTot = r2(t); const df = r2(t - orig);
+    $('#qt').innerHTML = `<div><span>Total awal (QB)</span><span class="num">${rp(orig)}</span></div><div class="g"><span>Total baru</span><span class="num">Rp ${rp(t)}</span></div>
+      <div style="color:${Math.abs(df) < 0.01 ? 'var(--ok,#16a34a)' : 'var(--bad)'};font-weight:600"><span>Selisih</span><span class="num">${Math.abs(df) < 0.01 ? '0 ✓' : rp(df)}</span></div>`; };
   const add = (l = {}) => { const tr = document.createElement('tr');
-    tr.innerHTML = `<td><input class="s"></td><td><input class="ds"></td><td><input class="q num" inputmode="decimal" placeholder="—"></td><td><input class="p num" inputmode="numeric"></td><td><input class="a num" inputmode="numeric" title="Untuk baris tanpa qty (mis. PPN, jasa), isi jumlahnya langsung"></td><td><button type="button" class="danger rm">✕</button></td>`;
-    tb.appendChild(tr); $('.s', tr).value = l.sku || ''; $('.ds', tr).value = l.descr || ''; $('.q', tr).value = l.qty != null ? String(Number(l.qty)).replace('.', ',') : '';
+    tr.innerHTML = `<td><div class="ac"><input class="s" placeholder="ketik SKU / nama"></div></td><td><input class="ds"></td><td><input class="q num" inputmode="decimal" placeholder="—"></td><td><input class="p num" inputmode="numeric"></td><td><input class="a num" inputmode="numeric" title="Untuk baris tanpa qty (mis. PPN, jasa), isi jumlahnya langsung"></td><td><button type="button" class="danger rm">✕</button></td>`;
+    tb.appendChild(tr);
+    autocomplete($('.s', tr), items, x => ({ main: x.sku, sub: `${x.description || ''} · stok ${rp(x.qty_on_hand)} · harga ${rp(x.sales_price)}`, text: x.sku + ' ' + (x.description || '') }), x => {
+      $('.s', tr).value = x.sku; if (!$('.ds', tr).value.trim()) $('.ds', tr).value = x.description || x.sku;
+      if (!$('.q', tr).value.trim()) $('.q', tr).value = '1'; if (!num($('.p', tr).value) && x.sales_price > 0) $('.p', tr).value = rp(x.sales_price); calc(); $('.q', tr).focus(); });
+    $('.s', tr).value = l.sku || ''; $('.ds', tr).value = l.descr || ''; $('.q', tr).value = l.qty != null ? String(Number(l.qty)).replace('.', ',') : '';
     $('.p', tr).value = l.rate != null ? rp(l.rate) : ''; $('.a', tr).value = rp(l.amount || 0); $('.rm', tr).onclick = () => { tr.remove(); calc(); }; tr.addEventListener('input', calc); };
   lines.forEach(add); if (!lines.length) add(); calc();
   $('#qa').onclick = () => add(); $('#bk').onclick = () => viewQbDoc(d.txn_id);
   $('#qf').addEventListener('submit', async e => { e.preventDefault();
     const ls = [...tb.rows].map(r => { const q = $('.q', r).value.trim(); return { sku: $('.s', r).value.trim(), descr: $('.ds', r).value.trim(), qty: q === '' ? null : num(q.replace('.', ',')), rate: $('.p', r).value.trim() === '' ? null : num($('.p', r).value), amount: q === '' ? num($('.a', r).value) : null }; }).filter(l => l.sku || l.descr || l.amount);
     if (!ls.length) return toast('Minimal 1 baris', 1);
+    if (Math.abs(newTot - orig) >= 0.01 && !confirm(`Total berubah dari Rp ${rp(orig)} menjadi Rp ${rp(newTot)} (selisih ${rp(newTot - orig)}).\nTotal di arsip seharusnya tetap sama dengan QuickBooks. Tetap simpan?`)) return;
     if (!confirm('Simpan perubahan dokumen arsip QB? (pembukuan tidak berubah)')) return;
     $('#qs').disabled = true;
     const { error } = await sb.rpc('update_qb_archive_doc', { p_txn_id: d.txn_id, p_head: { contact_name: $('#qc').value, doc_date: $('#qd').value, due_date: $('#qdd').value, ref2: $('#qr').value, memo: $('#qm').value }, p_lines: ls });
