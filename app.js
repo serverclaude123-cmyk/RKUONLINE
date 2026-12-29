@@ -925,7 +925,9 @@ async function viewQbDoc(txnId) {
   const inv = d.kind === 'invoice';
   const TITLE = { invoice: 'INVOICE', po: 'PURCHASE ORDER', bill: 'BILL VENDOR', adj: 'PENYESUAIAN STOK' };
   const st = inv || d.kind === 'bill' ? { paid: 'Lunas', open: 'Belum lunas' } : { closed: 'Selesai', open: 'Terbuka' };
-  app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button><button onclick="window.print()">Cetak</button></div>
+  const canEd = (inv && can('sales', 'finance')) || (d.kind === 'po' && can('purchasing', 'finance'));
+  app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button><button onclick="window.print()">Cetak</button>${canEd ? '<button id="qed">✎ Edit dokumen arsip</button>' : ''}</div>
+  ${d.edited_at ? `<p class="muted no-print">Sudah diedit ${d.edit_count}× (terakhir ${new Date(d.edited_at).toLocaleString('id-ID')}). Versi asli QuickBooks tetap tersimpan.</p>` : ''}
   <div class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
     <div><h1 style="margin:0">${TITLE[d.kind] || d.kind}</h1><div style="font-size:18px;font-weight:600">${esc(d.doc_no || '(tanpa no.)')}</div>
     <span class="pill p-${d.status === 'open' ? 'open' : 'paid'}">${st[d.status] || d.status}</span> <span class="pill p-void">arsip QuickBooks</span></div>
@@ -936,7 +938,39 @@ async function viewQbDoc(txnId) {
   </tbody></table></div>
   <div class="tot" style="margin-top:12px"><div class="g"><span>Total</span><span class="num">Rp ${rp(d.total)}</span></div>${inv && Number(d.balance) ? `<div><b>Sisa</b><b class="num">Rp ${rp(d.balance)}</b></div>` : ''}</div>
   ${d.memo ? `<p class="muted">Catatan: ${esc(d.memo)}</p>` : ''}
-  <p class="muted no-print" style="font-size:13px">Dokumen lama dari QuickBooks, hanya untuk dilihat. Tidak memengaruhi saldo piutang, hutang, atau stok di sistem baru.</p></div>`;
+  <p class="muted no-print" style="font-size:13px">Dokumen lama dari QuickBooks. Mengedit dokumen ini hanya mengubah isi dokumen (untuk cetak ulang / arsip) — tidak mengubah saldo piutang, hutang, stok, atau laporan keuangan.</p></div>`;
+  $('#qed')?.addEventListener('click', () => qbDocEdit(d, lines || []));
+}
+function qbDocEdit(d, lines) {
+  const inv = d.kind === 'invoice';
+  app.innerHTML = `<div class="bar"><button id="bk">← Batal</button></div><h1>Edit arsip ${esc(d.doc_no || '')}</h1>
+  <p class="card" style="background:#fffbe6">Ini dokumen <b>arsip QuickBooks</b>. Perubahan hanya mengubah isi dokumen (cetak ulang, catatan) dan <b>tidak mengubah pembukuan</b> — saldo, jurnal dan laporan tetap mengikuti QuickBooks. Versi asli QB disimpan otomatis.${inv ? ' Baris PPN di arsip QB adalah baris biasa: ubah nilainya juga kalau harga berubah.' : ''}</p>
+  <form id="qf" class="card" autocomplete="off"><div class="grid2">
+    <label>No. dokumen<input value="${esc(d.doc_no || '')}" disabled></label>
+    <label>${inv ? 'Customer' : 'Vendor'}<input id="qc" value="${esc(d.contact_name || '')}"></label>
+    <label>Tanggal<input id="qd" type="date" value="${d.doc_date || ''}"></label>
+    <label>${inv ? 'Jatuh tempo' : 'Tanggal kirim'}<input id="qdd" type="date" value="${d.due_date || ''}"></label>
+    ${inv ? `<label>No. PO customer<input id="qr" value="${esc(d.ref2 || '')}"></label>` : '<input id="qr" type="hidden" value="">'}
+    <label>Catatan<input id="qm" value="${esc(d.memo || '')}"></label></div>
+  <div class="scroll" style="margin-top:12px"><table class="lines"><thead><tr><th style="min-width:180px">Item / SKU</th><th style="min-width:260px">Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th><th></th></tr></thead><tbody id="ql"></tbody></table></div>
+  <p><button type="button" id="qa">+ Baris</button></p><div class="tot" id="qt"></div>
+  <p class="right"><button class="pri" id="qs">Simpan perubahan arsip</button></p></form>`;
+  const tb = $('#ql');
+  const calc = () => { let t = 0; [...tb.rows].forEach(r => { const q = $('.q', r).value.trim(), a = q === '' ? num($('.a', r).value) : r2(num(q.replace('.', ',')) * num($('.p', r).value)); if (q !== '') $('.a', r).value = rp(a); t += a; }); $('#qt').innerHTML = `<div class="g"><span>Total</span><span class="num">Rp ${rp(t)}</span></div>`; };
+  const add = (l = {}) => { const tr = document.createElement('tr');
+    tr.innerHTML = `<td><input class="s"></td><td><input class="ds"></td><td><input class="q num" inputmode="decimal" placeholder="—"></td><td><input class="p num" inputmode="numeric"></td><td><input class="a num" inputmode="numeric" title="Untuk baris tanpa qty (mis. PPN, jasa), isi jumlahnya langsung"></td><td><button type="button" class="danger rm">✕</button></td>`;
+    tb.appendChild(tr); $('.s', tr).value = l.sku || ''; $('.ds', tr).value = l.descr || ''; $('.q', tr).value = l.qty != null ? String(Number(l.qty)).replace('.', ',') : '';
+    $('.p', tr).value = l.rate != null ? rp(l.rate) : ''; $('.a', tr).value = rp(l.amount || 0); $('.rm', tr).onclick = () => { tr.remove(); calc(); }; tr.addEventListener('input', calc); };
+  lines.forEach(add); if (!lines.length) add(); calc();
+  $('#qa').onclick = () => add(); $('#bk').onclick = () => viewQbDoc(d.txn_id);
+  $('#qf').addEventListener('submit', async e => { e.preventDefault();
+    const ls = [...tb.rows].map(r => { const q = $('.q', r).value.trim(); return { sku: $('.s', r).value.trim(), descr: $('.ds', r).value.trim(), qty: q === '' ? null : num(q.replace('.', ',')), rate: $('.p', r).value.trim() === '' ? null : num($('.p', r).value), amount: q === '' ? num($('.a', r).value) : null }; }).filter(l => l.sku || l.descr || l.amount);
+    if (!ls.length) return toast('Minimal 1 baris', 1);
+    if (!confirm('Simpan perubahan dokumen arsip QB? (pembukuan tidak berubah)')) return;
+    $('#qs').disabled = true;
+    const { error } = await sb.rpc('update_qb_archive_doc', { p_txn_id: d.txn_id, p_head: { contact_name: $('#qc').value, doc_date: $('#qd').value, due_date: $('#qdd').value, ref2: $('#qr').value, memo: $('#qm').value }, p_lines: ls });
+    $('#qs').disabled = false; if (error) return toast(errMsg(error), 1);
+    toast('Dokumen arsip diperbarui'); viewQbDoc(d.txn_id); });
 }
 
 async function projectList() {
