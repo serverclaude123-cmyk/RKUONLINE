@@ -62,3 +62,15 @@ nav a[hidden]{display:none!important}
 .fk .fk-foot{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-top:40px;page-break-inside:avoid}
 .fk .fk-bank{border:.75pt solid #000;padding:4px 6px;white-space:pre-line;font-size:10px;width:44%;align-self:flex-end}
 .fk .fk-sig{text-align:center;width:24%;white-space:nowrap;display:flex;flex-direction:column}.fk .fk-sig + .fk-sig{margin-left:14mm}.fk .fk-sp{height:30mm}.fk .fk-ln{border-top:.75pt dotted #000;padding-top:2px;margin:0 4mm;min-height:1.3em}
+/* cetakan versi TOKO (nota A5 mendatar) */
+@media print{.tk{padding:8mm 10mm 6mm}}
+.tk{font-family:"Times New Roman",Times,serif;font-size:12px;color:#000;line-height:1.25}
+.tk table{border-collapse:collapse}.tk td,.tk th{background:none;color:#000;font-size:12px;letter-spacing:0;text-transform:none;font-weight:400}
+.tk .tk-top{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:6px}
+.tk .tk-g th,.tk .tk-g td{border:.75pt solid #000;padding:2px 8px;text-align:center}
+.tk .tk-boxes .tk-g th{font-family:Arial,Helvetica,sans-serif;font-size:10px}.tk .tk-boxes .tk-g td{min-width:24mm;font-size:13px}.tk .tk-net{font-size:13px!important;font-family:"Times New Roman",serif!important;min-width:30mm}
+.tk .tk-right{width:34%}.tk .tk-date{text-align:right;font-size:13px;margin-bottom:2px}.tk .tk-cust{border:.75pt solid #000;min-height:18mm;padding:3px 6px;font-size:13px}.tk .tk-addr{font-size:11px;white-space:pre-line}
+.tk .tk-lines{width:100%}.tk .tk-lines th{font-size:11px}.tk .tk-lines tbody td{border-top:0;border-bottom:0;vertical-align:top;text-align:left;font-size:13px}
+.tk .tk-lines tbody td.c{text-align:center}.tk .tk-lines tbody td.num{text-align:right}.tk .tk-lines tbody tr:last-child td{border-bottom:.75pt solid #000}
+.tk .tk-sum{display:flex;justify-content:flex-end;gap:18px;margin-top:4px;font-size:13px}.tk .tk-box{display:inline-block;border:.75pt solid #000;min-width:32mm;text-align:right;padding:0 4px;font-weight:400}
+.tk .tk-sig{display:flex;justify-content:space-between;padding:4px 8mm 0;font-size:13px}

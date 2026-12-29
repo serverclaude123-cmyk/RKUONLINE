@@ -403,7 +403,7 @@ function fakturHtml(inv, c, lines, S) {
   const body = rows.map(l => { const dp = Number(l.disc_pct || 0), net = r2(l.price * (1 - dp / 100));
     return `<tr><td class="c">${++no}</td><td>${esc(l.description)}</td><td class="num">${Number(l.qty).toLocaleString('id-ID', { maximumFractionDigits: 3 })}</td><td class="c">${esc(l.item?.uom || (l.item ? 'pcs' : ''))}</td><td class="num">${rp(l.price)}</td><td class="c">${dp ? fnum(dp) + '%' : '-'}</td><td class="num">${rp(net)}</td><td class="num">${rp(l.amount)}</td></tr>`; }).join('');
   const fill = Math.max(10, 128 - rows.length * 6);
-  return `<div class="print-only fk">
+  return `<div class="fk">
   <div class="fk-top"><div><div class="fk-t">FAKTUR PENJUALAN</div>
     <table class="fk-cust"><tr><td>Company Name</td><td>: ${esc(c?.name || '')}</td></tr>
     <tr><td>Address</td><td style="white-space:pre-line">: ${esc(c?.address && c.address !== c.name ? c.address : '')}</td></tr><tr><td>NPWP</td><td>: ${esc(c?.npwp || '')}</td></tr></table></div>
@@ -417,6 +417,25 @@ function fakturHtml(inv, c, lines, S) {
   <div class="fk-foot"><div class="fk-bank">${esc(S.invoice_bank_note || '')}</div>
     <div class="fk-sig"><div>Diterima dalam keadaan baik</div><div class="fk-sp"></div><div class="fk-ln">Nama &amp; cap perusahaan</div></div>
     <div class="fk-sig"><div>Authorized Signature</div><div class="fk-sp"></div><div class="fk-ln">&nbsp;</div></div></div>
+</div>`;
+}
+
+// cetakan versi TOKO (A5 mendatar, tanpa PPN/DPP, format seperti nota QB lama)
+function tokoHtml(inv, c, lines) {
+  const rows = lines.filter(l => !l.is_component && !l.is_note);
+  const days = Math.round((new Date(inv.due_date) - new Date(inv.inv_date)) / 864e5);
+  const syarat = inv.terms_text || (days <= 0 ? 'CBD' : `Net ${days}`);
+  const fd = d => { if (!d) return ''; const t = new Date(d + 'T00:00:00'); return `${String(t.getDate()).padStart(2, '0')}/${String(t.getMonth() + 1).padStart(2, '0')}/${t.getFullYear()}`; };
+  const body = rows.map(l => `<tr><td class="c">${Number(l.qty).toLocaleString('id-ID', { maximumFractionDigits: 3 })}</td><td>${esc(l.description)}</td><td class="num">${rp(l.price)}${Number(l.disc_pct) ? ` <small>(-${fnum(l.disc_pct)}%)</small>` : ''}</td><td class="num">${rp(l.amount)}</td></tr>`).join('');
+  const fill = Math.max(8, 70 - rows.length * 5);
+  return `<div class="tk">
+  <div class="tk-top"><div class="tk-boxes"><table class="tk-g"><tr><th>P.O. Number</th><th>No Invoice</th><th rowspan="2" class="tk-net">${esc(syarat)}</th><th>Jatuh Tempo</th></tr>
+      <tr><td>${esc(inv.po_customer || '')}</td><td>${esc(inv.inv_no)}</td><td>${fd(inv.due_date)}</td></tr></table></div>
+    <div class="tk-right"><div class="tk-date">${fd(inv.inv_date)}</div><div class="tk-cust">${esc(c?.name || '')}${c?.address && c.address !== c.name ? `<div class="tk-addr">${esc(c.address)}</div>` : ''}</div></div></div>
+  <table class="tk-g tk-lines"><thead><tr><th style="width:11%">Qty</th><th>Nama Barang</th><th style="width:17%">Harga Satuan</th><th style="width:17%">Jumlah</th></tr></thead>
+    <tbody>${body}<tr class="fill"><td style="height:${fill}mm"></td><td></td><td></td><td></td></tr></tbody></table>
+  <div class="tk-sum">${Number(inv.discount) ? `<span>Diskon Rp. <b class="tk-box">${rp(inv.discount)}</b></span>` : ''}${Number(inv.ppn) ? `<span>PPN Rp. <b class="tk-box">${rp(inv.ppn)}</b></span>` : ''}${Number(inv.shipping) ? `<span>Ongkir Rp. <b class="tk-box">${rp(inv.shipping)}</b></span>` : ''}<span>Jumlah Rp. <b class="tk-box">${rp(inv.total)}</b></span></div>
+  <div class="tk-sig"><div>Tanda Terima,</div><div>Hormat Kami,</div></div>
 </div>`;
 }
 
@@ -434,9 +453,11 @@ async function viewInvoice(id) {
   ${can('sales', 'finance') ? '<button id="edcust" title="Alamat, NPWP, Customer No untuk cetakan">✎ Data customer</button>' : ''}
   ${inv.status === 'open' ? `<button class="pri" onclick="location.hash='#bayar-c${inv.customer_id}'">Terima pembayaran</button>` : ''}
   <button onclick="window.print()">Cetak</button>
+  <label style="flex-direction:row;align-items:center;gap:6px">Format cetak <select id="pfmt"><option value="pt">PT (Faktur Penjualan, A4)</option><option value="toko">Toko (nota, A5 mendatar)</option></select></label>
   ${['open', 'paid'].includes(inv.status) && can('sales', 'finance') ? `<a class="btn" href="#inv-edit-${id}">Edit invoice</a>` : ''}
   ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && can('finance') ? '<button class="danger" id="void">Batalkan invoice</button>' : ''}</div>
-  ${fakturHtml(inv, c, lines || [], S)}
+  <div class="print-only">${inv.print_format === 'toko' ? tokoHtml(inv, c, lines || []) : fakturHtml(inv, c, lines || [], S)}</div>
+  <style id="pgsz">@media print{@page{size:${inv.print_format === 'toko' ? 'A5 landscape' : 'A4 portrait'};margin:0}}</style>
   <div class="card no-print">
   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
     <div><h1 style="margin:0">INVOICE</h1><div style="font-size:18px;font-weight:600">${esc(inv.inv_no)}</div>
@@ -458,6 +479,8 @@ async function viewInvoice(id) {
   ${inv.memo ? `<p class="muted">Catatan: ${esc(inv.memo)}</p>` : ''}
   ${(pays || []).length ? `<h2 class="no-print">Pembayaran</h2><table class="no-print"><tbody>${pays.map(p => `<tr><td>${fdate(p.payment?.pay_date)}</td><td>${esc(p.payment?.bank?.full_name || '')}</td><td>${esc(p.payment?.ref_no || '')}</td><td class="num">${rp(p.amount)}</td><td>${can('finance') ? `<button class="danger vp" data-p="${p.payment?.id}">Batalkan</button>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}
   </div>`;
+  $('#pfmt').value = inv.print_format || 'pt';
+  $('#pfmt').onchange = async () => { const { error } = await sb.rpc('set_invoice_print_format', { p_id: id, p_format: $('#pfmt').value }); if (error) return toast(errMsg(error), 1); viewInvoice(id); };
   $('#edcust')?.addEventListener('click', () => editCustomer(inv.customer_id, () => viewInvoice(id)));
   app.querySelectorAll('.ph').forEach(cb => cb.onchange = async () => {
     const hide = [...app.querySelectorAll('.ph')].filter(x => !x.checked).map(x => x.dataset.k);
