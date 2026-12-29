@@ -416,7 +416,7 @@ function fakturHtml(inv, c, lines, S) {
     <div class="tot fk-tot">${invTotRows(invX(inv), inv.print_hide || [])}</div></div>
   <div class="fk-foot"><div class="fk-bank">${esc(S.invoice_bank_note || '')}</div>
     <div class="fk-sig"><div>Diterima dalam keadaan baik</div><div class="fk-sp"></div><div class="fk-ln">Nama &amp; cap perusahaan</div></div>
-    <div class="fk-sig"><div>Authorized Signature</div><div class="fk-sp"></div><div class="fk-ln">${esc(S.invoice_signer || '')}</div></div></div>
+    <div class="fk-sig"><div>Authorized Signature</div><div class="fk-sp"></div><div class="fk-ln">&nbsp;</div></div></div>
 </div>`;
 }
 
