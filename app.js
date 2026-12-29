@@ -161,7 +161,12 @@ async function viewNewInvoice(editId, fromPo) {
   <p><button type="button" id="add">+ Baris</button> <button type="button" id="addn" title="Baris teks saja: tidak masuk stok, tidak masuk pembukuan">+ Catatan</button> <button type="button" id="newit" title="Barang/jasa yang belum ada di daftar item">+ Item baru</button></p>
   <div class="grid2"><div>
     <label><span><input type="checkbox" id="ppn" checked style="min-height:auto"> Kena PPN 11%</span></label>
+    <label><span><input type="checkbox" id="pph" style="min-height:auto"> Dipotong PPh 23 (2% × baris bertanda <b>jasa</b>)</span></label>
     <label>Diskon (Rp)<input id="disc" inputmode="numeric" value="0"></label>
+    <label>Ongkir (Rp) <small class="muted">— di bawah TOTAL, tanpa PPN</small><input id="ship" inputmode="numeric" value="0"></label>
+    <label>Jenis tagihan<select id="mode"><option value="full">Penuh</option><option value="dp">DP (uang muka)</option><option value="pelunasan">Pelunasan (setelah DP)</option></select></label>
+    <div id="dpbox" hidden class="grid2" style="gap:8px"><label>DP (%)<input id="dpp" inputmode="decimal" value="50"></label><label>atau nominal DP (Rp)<input id="dpa" inputmode="numeric" placeholder="kosong = pakai %"></label></div>
+    <div id="plbox" hidden><label>Invoice DP yang dilunasi<select id="dpi"><option value="">— pilih customer dulu —</option></select></label><button type="button" id="dpcopy">Salin baris dari invoice DP</button></div>
     <label>Catatan<textarea id="memo" rows="2"></textarea></label></div>
     <div class="tot" id="tot"></div></div>
   <p class="right"><button class="pri" id="save">Simpan invoice</button></p></form>
@@ -186,7 +191,7 @@ async function viewNewInvoice(editId, fromPo) {
   };
   const addLine = (pre) => {
     const tr = document.createElement('tr'); tr.className = 'ln';
-    tr.innerHTML = `<td><div class="ac"><input class="it" placeholder="SKU / nama"></div><small class="muted st"></small></td><td><input class="ds"></td><td><input class="q num" inputmode="decimal" value="1"></td><td><input class="p num" inputmode="numeric" value="0"></td><td class="num am">0</td><td style="text-align:center"><input type="checkbox" class="np" style="min-height:auto"></td><td style="white-space:nowrap"><button type="button" class="cb">📦</button> <button type="button" class="danger rm" aria-label="hapus baris">✕</button></td>`;
+    tr.innerHTML = `<td><div class="ac"><input class="it" placeholder="SKU / nama"></div><small class="muted st"></small></td><td><input class="ds"></td><td><input class="q num" inputmode="decimal" value="1"></td><td><input class="p num" inputmode="numeric" value="0"></td><td class="num am">0</td><td style="text-align:center;white-space:nowrap"><input type="checkbox" class="np" style="min-height:auto" title="Tanpa PPN"> <label style="display:inline-flex;flex-direction:row;gap:2px;align-items:center;font-size:12px" title="Jasa: dasar PPh 23"><input type="checkbox" class="sv" style="min-height:auto">jasa</label></td><td style="white-space:nowrap"><button type="button" class="cb">📦</button> <button type="button" class="danger rm" aria-label="hapus baris">✕</button></td>`;
     tb.appendChild(tr);
     const sub = document.createElement('tr'); sub.className = 'sub'; sub.hidden = true;
     sub.innerHTML = `<td colspan="7" style="background:var(--pri2);padding:8px 12px"><b>Rincian barang keluar dari stok</b> <span class="muted">(tidak tercetak; harga 0, dipakai untuk stok &amp; HPP)</span>
@@ -198,24 +203,33 @@ async function viewNewInvoice(editId, fromPo) {
     (pre?.components || []).forEach(c => addComp(tr, c)); cnt(tr);
     autocomplete($('.it', tr), items, x => ({ main: x.sku, sub: `${x.description || ''} · stok ${rp(x.qty_on_hand)} · harga ${rp(x.sales_price)}`, text: x.sku + ' ' + (x.description || '') }), x => {
       $('.ds', tr).value = x.description || x.sku; if (x.sales_price > 0) $('.p', tr).value = rp(x.sales_price);
-      $('.st', tr).textContent = x.kind === 'inventory' ? `Stok: ${rp(x.qty_on_hand)}` + (x.qty_on_hand <= 0 ? ' ⚠ stok kosong/minus' : '') : ''; calc();
+      $('.st', tr).textContent = x.kind === 'inventory' ? `Stok: ${rp(x.qty_on_hand)}` + (x.qty_on_hand <= 0 ? ' ⚠ stok kosong/minus' : '') : '';
+      if (!tr.dataset.svManual) $('.sv', tr).checked = x.kind === 'service'; calc();
     });
     if (pre) { if (pre.item_id) { $('.it', tr).dataset.id = pre.item_id; $('.it', tr).value = pre.sku || ''; }
-      $('.ds', tr).value = pre.description || ''; $('.q', tr).value = String(Number(pre.qty)).replace('.', ','); $('.p', tr).value = rp(pre.price); $('.np', tr).checked = !!pre.no_ppn; if (pre.no_ppn != null) tr.dataset.npManual = 1; }
-    const autoNp = () => { if (!tr.dataset.npManual && /ongkir|ongkos kirim|biaya kirim|pengiriman|freight|delivery|ekspedisi/i.test($('.ds', tr).value)) $('.np', tr).checked = true; };
-    $('.ds', tr).addEventListener('input', autoNp); $('.np', tr).addEventListener('change', () => { tr.dataset.npManual = 1; calc(); });
+      $('.ds', tr).value = pre.description || ''; $('.q', tr).value = String(Number(pre.qty)).replace('.', ','); $('.p', tr).value = rp(pre.price); $('.np', tr).checked = !!pre.no_ppn; if (pre.no_ppn != null) tr.dataset.npManual = 1;
+      if (pre.is_service != null) { $('.sv', tr).checked = !!pre.is_service; tr.dataset.svManual = 1; } }
+    const autoNp = () => { if (!tr.dataset.npManual && /ongkir|ongkos kirim|biaya kirim|pengiriman|freight|delivery|ekspedisi/i.test($('.ds', tr).value)) $('.np', tr).checked = true;
+      if (!tr.dataset.svManual && !$('.it', tr).dataset.id) $('.sv', tr).checked = /\b(jasa|wiring|instalasi|install|pemasangan|service|servis|komisioning|commissioning|testing|teskom|programming|setting)\b/i.test($('.ds', tr).value); };
+    $('.ds', tr).addEventListener('input', autoNp); $('.sv', tr).addEventListener('change', () => { tr.dataset.svManual = 1; calc(); }); $('.np', tr).addEventListener('change', () => { tr.dataset.npManual = 1; calc(); });
     $('.rm', tr).onclick = () => { tr._sub.remove(); tr.remove(); calc(); };
     tr.addEventListener('input', calc);
   };
   const calc = () => {
     let sub = 0, tax = 0; [...tb.querySelectorAll(':scope > tr.ln')].forEach(r => { const a = r2(num($('.q', r).value.replace('.', ',')) * num($('.p', r).value)); $('.am', r).textContent = rp(a); sub += a; if (!$('.np', r).checked) tax += a; });
-    const disc = num($('#disc').value), T = invTotals(sub, tax, disc, $('#ppn').checked);
-    $('#tot').innerHTML = (tax < sub ? `<div class="muted"><span>Tanpa PPN</span><span class="num">${rp(sub - tax)}</span></div>` : '') + `<div><span>Subtotal</span><span class="num">${rp(sub)}</span></div>${disc ? `<div><span>Diskon</span><span class="num">-${rp(disc)}</span></div>` : ''}
-      <div><span>Harga jual</span><span class="num">${rp(T.hj)}</span></div>${T.dpp ? `<div><span>DPP Nilai Lain 11/12</span><span class="num">${rp(T.dpp)}</span></div>` : ''}<div><span>PPN 11%</span><span class="num">${rp(T.ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(T.total)}</span></div>`;
+    let jasa = 0; [...tb.querySelectorAll(':scope > tr.ln')].forEach(r => { if ($('.sv', r).checked) jasa += r2(num($('.q', r).value.replace('.', ',')) * num($('.p', r).value)); });
+    const disc = num($('#disc').value), T = invTotals(sub, tax, disc, $('#ppn').checked), mode = $('#mode').value;
+    $('#dpbox').hidden = mode !== 'dp'; $('#plbox').hidden = mode !== 'pelunasan';
+    const dsel = $('#dpi').selectedOptions[0];
+    const B = invBill(T, sub, jasa, disc, { mode, dpPct: num($('#dpp').value.replace('.', ',')), dpAmt: num($('#dpa').value), prevDp: dsel?.dataset.dp ? +dsel.dataset.dp : 0, pph: $('#pph').checked, ship: num($('#ship').value) });
+    $('#tot').innerHTML = (tax < sub ? `<div class="muted"><span>Tanpa PPN</span><span class="num">${rp(sub - tax)}</span></div>` : '') + (disc ? `<div><span>Subtotal</span><span class="num">${rp(sub)}</span></div><div><span>Diskon</span><span class="num">-${rp(disc)}</span></div>` : '')
+      + invTotRows({ ...T, ...B, mode, dpPct: mode === 'dp' && !num($('#dpa').value) ? num($('#dpp').value.replace('.', ',')) : (dsel?.dataset.pct ? +dsel.dataset.pct : null) })
+      + (jasa && $('#pph').checked ? `<div class="muted"><span>dasar PPh 23 (jasa)</span><span class="num">${rp(jasa)}</span></div>` : '')
+      + `<div class="g"><span>Ditagih</span><span class="num">Rp ${rp(B.grand)}</span></div>`;
   };
   if (editId) {
     const [{ data: inv, error }, { data: ls }] = await Promise.all([sb.from('sales_invoice').select('*').eq('id', editId).single(),
-      sb.from('sales_invoice_line').select('id,parent_id,is_component,is_note,note_hidden,item_id,description,qty,price,no_ppn,item:item_id(sku)').eq('invoice_id', editId).order('id')]);
+      sb.from('sales_invoice_line').select('id,parent_id,is_component,is_note,note_hidden,is_service,item_id,description,qty,price,no_ppn,item:item_id(sku)').eq('invoice_id', editId).order('id')]);
     if (error) return toast(errMsg(error), 1);
     if (inv.status !== 'open') { app.innerHTML = '<p class="pad">Hanya invoice yang belum lunas yang bisa diedit.</p>'; return; }
     const note = [inv.qb_txn_id ? 'Invoice pindahan QuickBooks: perubahan dicatat sebagai jurnal koreksi selisihnya (penjualan, PPN, piutang, stok).' : '',
@@ -226,6 +240,9 @@ async function viewNewInvoice(editId, fromPo) {
     $('#cust').value = c ? c.name : ''; $('#cust').dataset.id = inv.customer_id;
     $('#d').value = inv.inv_date; $('#terms').value = r2((new Date(inv.due_date) - new Date(inv.inv_date)) / 864e5);
     $('#po').value = inv.po_customer || ''; $('#proj').value = inv.project_name || ''; $('#sales').value = inv.sales_name || ''; $('#memo').value = (inv.memo || ''); $('#disc').value = rp(inv.discount); $('#ppn').checked = Number(inv.ppn_rate) > 0;
+    $('#pph').checked = !!inv.pph23_on; $('#ship').value = rp(inv.shipping || 0); $('#mode').value = inv.bill_mode || 'full';
+    if (inv.bill_mode === 'dp') { if (inv.dp_pct) $('#dpp').value = String(Number(inv.dp_pct)).replace('.', ','); else $('#dpa').value = rp(inv.dp_amount); }
+    if (inv.bill_mode === 'pelunasan') tb.dataset.pend = inv.dp_invoice_id;
     (ls || []).filter(l => !l.is_component).forEach(l => l.is_note ? addNote(l) : addLine({ ...l, sku: l.item?.sku, components: ls.filter(c => c.parent_id === l.id).map(c => ({ ...c, sku: c.item?.sku })) }));
     $('#save').textContent = 'Simpan perubahan';
   } else if (fromPo) {
@@ -252,13 +269,38 @@ async function viewNewInvoice(editId, fromPo) {
   autocomplete($('#cust'), customers, x => ({ main: x.name, sub: x.address || '', text: x.name + ' ' + (x.company || '') }), x => { if (x.terms_days != null) $('#terms').value = x.terms_days; },
     t => customerDialog(c => { $('#cust').value = c.name; $('#cust').dataset.id = c.id; }, t));
   $('#newc').onclick = () => customerDialog(c => { $('#cust').value = c.name; $('#cust').dataset.id = c.id; });
+  const loadDp = async (keep) => {
+    const cid = +$('#cust').dataset.id, sel = $('#dpi'); if (!cid) { sel.innerHTML = '<option value="">— pilih customer dulu —</option>'; return; }
+    const [{ data: dps }, { data: pls }] = await Promise.all([sb.from('v_invoice_list').select('id,inv_no,inv_date,dp_amount,dp_pct,doc_total,project_name').eq('customer_id', cid).eq('bill_mode', 'dp').neq('status', 'void').order('inv_date', { ascending: false }),
+      sb.from('v_invoice_list').select('id,dp_invoice_id').eq('customer_id', cid).eq('bill_mode', 'pelunasan').neq('status', 'void')]);
+    const used = new Set((pls || []).filter(x => x.id !== editId).map(x => x.dp_invoice_id));
+    const av = (dps || []).filter(x => !used.has(x.id) || x.id === keep);
+    sel.innerHTML = av.length ? '<option value="">— pilih invoice DP —</option>' + av.map(x => `<option value="${x.id}" data-dp="${x.dp_amount}" data-pct="${x.dp_pct ?? ''}">${esc(x.inv_no)} · ${fdate(x.inv_date)} · DP Rp ${rp(x.dp_amount)} dari ${rp(x.doc_total)}${x.project_name ? ' · ' + esc(x.project_name) : ''}</option>`).join('') : '<option value="">Tidak ada invoice DP yang belum dilunasi</option>';
+    if (keep) sel.value = String(keep); calc();
+  };
+  $('#mode').addEventListener('change', () => { if ($('#mode').value === 'pelunasan') loadDp(); calc(); });
+  ['pph', 'ship', 'dpp', 'dpa', 'dpi'].forEach(i => $('#' + i).addEventListener(i === 'pph' || i === 'dpi' ? 'change' : 'input', calc));
+  $('#cust').addEventListener('change', () => $('#mode').value === 'pelunasan' && loadDp());
+  $('#dpcopy').onclick = async () => { const id = +$('#dpi').value; if (!id) return toast('Pilih invoice DP dulu', 1);
+    const [{ data: h }, { data: ls }] = await Promise.all([sb.from('sales_invoice').select('ppn_rate,discount,project_name,po_customer,pph23_on').eq('id', id).single(),
+      sb.from('sales_invoice_line').select('id,parent_id,is_component,is_note,note_hidden,is_service,item_id,description,qty,price,no_ppn,item:item_id(sku)').eq('invoice_id', id).order('id')]);
+    tb.innerHTML = ''; (ls || []).filter(l => !l.is_component).forEach(l => l.is_note ? addNote(l) : addLine({ ...l, sku: l.item?.sku, components: ls.filter(c => c.parent_id === l.id).map(c => ({ ...c, sku: c.item?.sku })) }));
+    $('#ppn').checked = Number(h.ppn_rate) > 0; $('#disc').value = rp(h.discount); $('#pph').checked = !!h.pph23_on;
+    if (!$('#proj').value) $('#proj').value = h.project_name || ''; if (!$('#po').value) $('#po').value = h.po_customer || ''; calc(); toast('Baris disalin dari invoice DP'); };
+  if (tb.dataset.pend) loadDp(+tb.dataset.pend); else calc();
   $('#f').addEventListener('submit', async e => {
     e.preventDefault();
     const cid = +$('#cust').dataset.id; if (!cid) return toast('Pilih customer dari daftar — kalau belum ada, klik "+ Customer baru"', 1);
+    const mode = $('#mode').value;
+    if (mode === 'pelunasan' && !$('#dpi').value) return toast('Pilih invoice DP yang dilunasi', 1);
+    if (mode === 'dp' && !(num($('#dpa').value) > 0) && !(num($('#dpp').value.replace('.', ',')) > 0)) return toast('Isi DP (%) atau nominal DP', 1);
+    const opts = { bill_mode: mode, shipping: num($('#ship').value), pph23_on: $('#pph').checked,
+      ...(mode === 'dp' ? (num($('#dpa').value) > 0 ? { dp_amount: num($('#dpa').value) } : { dp_pct: num($('#dpp').value.replace('.', ',')) }) : {}),
+      ...(mode === 'pelunasan' ? { dp_invoice_id: +$('#dpi').value } : {}) };
     const lines = [];
     for (const r of tb.querySelectorAll(':scope > tr.ln, :scope > tr.nt')) {
       if (r.classList.contains('nt')) { const d = $('.nd', r).value.trim(); if (d) lines.push({ is_note: true, description: d, note_hidden: $('.nh', r).checked }); continue; }
-      const l = { item_id: $('.it', r).dataset.id ? +$('.it', r).dataset.id : null, description: $('.ds', r).value.trim(), qty: num($('.q', r).value.replace('.', ',')), price: num($('.p', r).value), no_ppn: $('.np', r).checked };
+      const l = { item_id: $('.it', r).dataset.id ? +$('.it', r).dataset.id : null, description: $('.ds', r).value.trim(), qty: num($('.q', r).value.replace('.', ',')), price: num($('.p', r).value), no_ppn: $('.np', r).checked, is_service: $('.sv', r).checked };
       if (!l.item_id && !l.description) continue;
       const idx = lines.length; lines.push(l);
       for (const cr of $('.cl', r._sub).rows) {
@@ -273,7 +315,7 @@ async function viewNewInvoice(editId, fromPo) {
       if (Math.abs(tot - poTotal) > 1) return toast(`Total invoice Rp ${rp(tot)} tidak sama dengan PO Rp ${rp(poTotal)}. Sesuaikan dengan PO, atau perbaiki PO-nya dulu.`, 1); }
     $('#save').disabled = true;
     const d = $('#d').value;
-    const { data, error } = await sb.rpc(editId ? 'update_invoice' : 'create_invoice', { ...(editId ? { p_invoice_id: editId } : {}), p_customer_id: cid, p_inv_date: d, p_due_date: addDays(d, +$('#terms').value || 0), p_lines: lines, p_with_ppn: $('#ppn').checked, p_discount: num($('#disc').value), p_po_customer: $('#po').value.trim() || null, p_memo: $('#memo').value.trim() || null, p_project: $('#proj').value.trim() || null, p_sales: $('#sales').value.trim() || null, p_inv_no: $('#invno').disabled ? null : ($('#invno').value.trim() || null) });
+    const { data, error } = await sb.rpc(editId ? 'update_invoice' : 'create_invoice', { ...(editId ? { p_invoice_id: editId } : {}), p_customer_id: cid, p_inv_date: d, p_due_date: addDays(d, +$('#terms').value || 0), p_lines: lines, p_opts: opts, p_with_ppn: $('#ppn').checked, p_discount: num($('#disc').value), p_po_customer: $('#po').value.trim() || null, p_memo: $('#memo').value.trim() || null, p_project: $('#proj').value.trim() || null, p_sales: $('#sales').value.trim() || null, p_inv_no: $('#invno').disabled ? null : ($('#invno').value.trim() || null) });
     $('#save').disabled = false;
     if (error) return toast('Gagal: ' + errMsg(error), 1);
     if (fromPo && !editId) { const { error: le } = await sb.rpc('link_invoice_po', { p_invoice_id: data, p_po_id: fromPo }); if (le) toast('Invoice tersimpan, tapi gagal ditautkan ke PO: ' + errMsg(le), 1); }
@@ -356,14 +398,21 @@ async function viewInvoice(id) {
     const cs = lines.filter(c => c.parent_id === l.id); return `<tr><td>${++no}</td><td>${esc(l.item?.sku || '')}</td><td>${esc(l.description)}${l.no_ppn ? ' <small class="muted">(tanpa PPN)</small>' : ''}${cs.length ? ` <button type="button" class="no-print tg" data-p="${l.id}" style="min-height:auto;padding:2px 8px;font-size:12px">▸ Rincian barang keluar (${cs.length})</button>` : ''}</td><td class="num">${Number(l.qty).toLocaleString('id-ID')}</td><td class="num">${rp(l.price)}</td><td class="num">${rp(l.amount)}</td></tr>
     ${cs.map(c => `<tr class="no-print cr-${l.id}" hidden style="background:var(--pri2)"><td></td><td><small>${esc(c.item?.sku || '')}</small></td><td><small>↳ ${esc(c.description)}</small></td><td class="num"><small>${Number(c.qty).toLocaleString('id-ID')}</small></td><td class="num" colspan="2"><small class="muted">HPP ${c.cost_at_sale != null ? rp(c.qty * c.cost_at_sale) : '— (bukan item stok)'}</small></td></tr>`).join('')}`; }).join(''); })()}
   </tbody></table></div>
-  <div class="tot" style="margin-top:12px">${Number(inv.discount) ? `<div><span>Subtotal</span><span class="num">${rp(inv.subtotal)}</span></div><div><span>Diskon</span><span class="num">-${rp(inv.discount)}</span></div>` : ''}
-  <div><span>Harga Jual</span><span class="num">${rp(Number(inv.subtotal) - Number(inv.discount) + Number(inv.rounding || 0))}</span></div>
-  ${Number(inv.dpp_other) ? `<div><span>DPP Nilai Lain 11/12</span><span class="num">${rp(inv.dpp_other)}</span></div>` : ''}
-  <div><span>PPN ${Number(inv.ppn_rate) ? fnum(inv.ppn_rate * 100) + '%' : ''}</span><span class="num">${rp(inv.ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(inv.total)}</span></div>
+  ${(() => { const X = { hj: Number(inv.subtotal) - Number(inv.discount) + Number(inv.rounding || 0), dpp: Number(inv.dpp_other || 0), ppn: Number(inv.ppn), total: Number(inv.doc_total ?? (Number(inv.total) - Number(inv.shipping || 0) + Number(inv.pph23 || 0))),
+      mode: inv.bill_mode || 'full', dp: Number(inv.dp_amount || 0), dpPct: inv.dp_pct, dpNo: inv.dp_inv_no, ship: Number(inv.shipping || 0), pph: Number(inv.pph23 || 0), grand: Number(inv.total) };
+    X.bill = X.mode === 'dp' ? X.dp : X.mode === 'pelunasan' ? X.total - X.dp : X.total;
+    const opts = [X.dpp && ['dpp', 'DPP Nilai Lain'], X.mode !== 'full' && ['dp', X.mode === 'dp' ? 'DP' : 'DP & Pelunasan'], X.ship && ['ship', 'Ongkir'], X.pph && ['pph', 'PPh 23']].filter(Boolean);
+    return `${opts.length ? `<p class="no-print muted" style="margin:12px 0 0;text-align:right">Tampilkan di cetakan: ${opts.map(([k, l]) => `<label style="display:inline-flex;flex-direction:row;gap:4px;align-items:center;margin-left:10px"><input type="checkbox" class="ph" data-k="${k}" style="min-height:auto"${(inv.print_hide || []).includes(k) ? '' : ' checked'}> ${l}</label>`).join('')}</p>` : ''}
+    <div class="tot" id="itot" style="margin-top:12px">${Number(inv.discount) ? `<div><span>Subtotal</span><span class="num">${rp(inv.subtotal)}</span></div><div><span>Diskon</span><span class="num">-${rp(inv.discount)}</span></div>` : ''}
+    ${invTotRows(X, inv.print_hide || [])}`; })()}
   <div><span>Sudah dibayar</span><span class="num">${rp(inv.paid)}</span></div><div><b>Sisa tagihan</b><b class="num">Rp ${rp(inv.balance)}</b></div></div>
   ${inv.memo ? `<p class="muted">Catatan: ${esc(inv.memo)}</p>` : ''}
   ${(pays || []).length ? `<h2 class="no-print">Pembayaran</h2><table class="no-print"><tbody>${pays.map(p => `<tr><td>${fdate(p.payment?.pay_date)}</td><td>${esc(p.payment?.bank?.full_name || '')}</td><td>${esc(p.payment?.ref_no || '')}</td><td class="num">${rp(p.amount)}</td><td>${can('finance') ? `<button class="danger vp" data-p="${p.payment?.id}">Batalkan</button>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}
   </div>`;
+  app.querySelectorAll('.ph').forEach(cb => cb.onchange = async () => {
+    const hide = [...app.querySelectorAll('.ph')].filter(x => !x.checked).map(x => x.dataset.k);
+    const { error } = await sb.rpc('set_invoice_print_hide', { p_id: id, p_hide: hide }); if (error) return toast(errMsg(error), 1);
+    inv.print_hide = hide; viewInvoice(id); });
   app.querySelectorAll('.vp').forEach(btn => btn.onclick = async () => {
     const r = prompt('Batalkan seluruh pembayaran ini (semua alokasinya dikembalikan)? Tulis alasan:'); if (!r) return;
     const { error } = await sb.rpc('void_payment', { p_payment_id: +btn.dataset.p, p_reason: r }); if (error) return toast(errMsg(error), 1);
@@ -1087,6 +1136,28 @@ function invTotals(sub, tax, disc, withPpn) {
   const base = sub - disc, taxbase = tax - (sub > 0 ? disc * tax / sub : 0), hj = R0(base);
   const ppn = withPpn ? R0(taxbase * 0.11) : 0, dpp = withPpn ? R0(taxbase * 11 / 12) : 0;
   return { hj, dpp, ppn, total: hj + ppn, round: r2(hj - base) };
+}
+// DP / pelunasan / ongkir / PPh 23 di atas TOTAL dokumen (sama dengan hitungan server)
+function invBill(T, sub, jasa, disc, o) {
+  let dp = 0, bill = T.total, f = 1;
+  if (o.mode === 'dp') { dp = o.dpAmt > 0 ? o.dpAmt : R0(T.total * (o.dpPct || 0) / 100); bill = dp; f = T.total ? dp / T.total : 0; }
+  else if (o.mode === 'pelunasan') { dp = o.prevDp || 0; bill = T.total - dp; f = T.total ? bill / T.total : 0; }
+  const pph = o.pph ? R0((jasa - (sub > 0 ? disc * jasa / sub : 0)) * f * 0.02) : 0, ship = o.ship || 0;
+  return { dp, bill, pph, ship, grand: bill + ship - pph };
+}
+// baris total invoice (layar & cetak). hide = bagian yang tidak dicetak
+function invTotRows(x, hide = []) {
+  const hl = 'background:#ffff00;-webkit-print-color-adjust:exact;print-color-adjust:exact;font-weight:700';
+  const np = k => hide.includes(k) ? ' class="no-print"' : '';
+  let h = `<div><span>Harga Jual</span><span class="num">${rp(x.hj)}</span></div>`;
+  if (x.dpp) h += `<div${np('dpp')}><span>DPP Nilai Lain 11/12</span><span class="num">${rp(x.dpp)}</span></div>`;
+  h += `<div><span>PPN 11%</span><span class="num">${rp(x.ppn)}</span></div><div style="font-weight:700"><span>TOTAL</span><span class="num">${rp(x.total)}</span></div>`;
+  if (x.mode === 'dp') h += `<div${np('dp')} style="${hl}"><span>DP${x.dpPct ? ' ' + fnum(x.dpPct) + '%' : ''}</span><span class="num">${rp(x.dp)}</span></div>`;
+  if (x.mode === 'pelunasan') h += `<div${np('dp')} style="font-weight:700"><span>DP${x.dpPct ? ' ' + fnum(x.dpPct) + '%' : ''}${x.dpNo ? ` <small class="muted no-print">(${esc(x.dpNo)})</small>` : ''}</span><span class="num">${rp(x.dp)}</span></div><div${np('dp')} style="${hl}"><span>PELUNASAN</span><span class="num">${rp(x.bill)}</span></div>`;
+  if (x.ship) h += `<div${np('ship')} style="font-weight:700"><span>Ongkir</span><span class="num">${rp(x.ship)}</span></div>`;
+  if (x.pph) h += `<div${np('pph')} style="font-weight:700"><span>PPh 23</span><span class="num">${rp(x.pph)}</span></div>`;
+  if (x.ship || x.pph) h += `<div${hide.includes('ship') && hide.includes('pph') ? ' class="no-print"' : ''} style="${hl}"><span>Grand Total</span><span class="num">${rp(x.grand)}</span></div>`;
+  return h;
 }
 const fnum = n => Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 });
 async function uploadDoc(file, folder) {
