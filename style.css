@@ -45,3 +45,19 @@ a.btn.pri{background:var(--pri);border-color:var(--pri);color:#fff}a.btn.on{back
 #dlg:not(:empty){position:fixed;inset:0;background:rgba(0,0,0,.4);display:flex;align-items:flex-start;justify-content:center;overflow:auto;z-index:100;padding:16px}
 #dlg .card{width:100%;max-width:640px;margin-top:40px!important}
 nav a[hidden]{display:none!important}
+/* cetakan faktur penjualan A4 berdiri */
+@media print{@page{size:A4 portrait;margin:10mm}}
+.fk{font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#000;line-height:1.35}
+.fk .fk-t{font-size:16px;font-weight:700;margin-bottom:12px}
+.fk .fk-top{display:flex;justify-content:space-between;gap:16px;margin-bottom:6px}
+.fk table{border-collapse:collapse;width:auto}.fk td,.fk th{background:none;color:#000;font-size:11px;letter-spacing:0;text-transform:none}
+.fk .fk-cust td{border:0;padding:0 6px 1px 0;vertical-align:top;font-weight:700}
+.fk .fk-co{font-weight:700;width:44%}.fk .fk-co b{font-size:14px}
+.fk .fk-grid{width:100%}.fk .fk-grid th,.fk .fk-grid td{border:1px solid #000;padding:2px 4px}.fk .fk-grid th{font-weight:700;text-align:center}
+.fk .fk-lines{border-top:0}.fk .fk-lines tbody td{border-top:0;border-bottom:0;vertical-align:top}.fk .fk-lines tbody tr:last-child td{border-bottom:1px solid #000}
+.fk .c{text-align:center}.fk .num{text-align:right}
+.fk .fk-bot{display:flex;justify-content:space-between;gap:16px;margin-top:4px}.fk .fk-note{padding-top:30px}
+.fk .fk-tot{max-width:300px;margin:0}.fk .fk-tot div{padding:1px 0}
+.fk .fk-foot{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-top:28px;page-break-inside:avoid}
+.fk .fk-bank{border:1px solid #000;padding:4px 6px;white-space:pre-line;font-size:10px;width:42%}
+.fk .fk-sig{text-align:center;width:24%}.fk .fk-sp{height:52px}

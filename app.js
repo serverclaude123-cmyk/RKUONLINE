@@ -26,7 +26,7 @@ async function fetchAll(q) { // ambil semua baris (lewati batas 1000)
   for (;;) { const { data, error } = await q().range(from, from + size - 1); if (error) throw error; out = out.concat(data); if (data.length < size) break; from += size; }
   return out;
 }
-async function customers() { return cache.cust ??= await fetchAll(() => sb.from('contact').select('id,name,company,address,npwp,terms_days').eq('kind', 'customer').eq('is_active', true).order('name')); }
+async function customers() { return cache.cust ??= await fetchAll(() => sb.from('contact').select('id,name,company,address,npwp,terms_days,cust_no,phone,email').eq('kind', 'customer').eq('is_active', true).order('name')); }
 async function items() { return cache.items ??= await fetchAll(() => sb.from('v_item_stock').select('id,sku,description,kind,sales_price,avg_cost,qty_on_hand,purchase_cost,uom').eq('is_active', true).order('sku')); }
 async function banks() { return cache.banks ??= (await sb.from('account').select('id,full_name').eq('type', 'Bank').eq('is_active', true).order('full_name')).data || []; }
 
@@ -152,10 +152,12 @@ async function viewNewInvoice(editId, fromPo) {
     <label>Tanggal invoice<input id="d" type="date" value="${d0}" required></label>
     <label>Jatuh tempo (hari)<input id="terms" type="number" min="0" value="30"></label>
     <label>No. PO customer<input id="po"></label>
+    <label>Pengirim<input id="shp" placeholder="mis. kurir / ekspedisi / diambil"></label>
+    <label>Syarat<input id="tt" placeholder="kosong = otomatis (CBD / n hari)"></label>
     <label>Nama proyek<input id="proj" list="projlist" placeholder="mis. Genset RS Medika 500 kVA"><datalist id="projlist"></datalist></label>
     <label>Sales<input id="sales" list="saleslist" value="${esc(can0('sales') ? (me.full_name || me.username) : '')}"><datalist id="saleslist"></datalist></label>
   </div>
-  <p style="margin:8px 0"><button type="button" id="newc">+ Customer baru</button></p>
+  <p style="margin:8px 0"><button type="button" id="newc">+ Customer baru</button> <button type="button" id="edc" title="Tambah/ubah alamat, NPWP, Customer No">✎ Edit data customer</button></p>
   <h2>Barang / jasa</h2>
   <div class="scroll"><table class="lines"><thead><tr><th style="min-width:260px">Item (kosongkan untuk jasa)</th><th style="min-width:200px">Deskripsi</th><th class="num">Qty</th><th class="num">Harga satuan (Rp)</th><th class="num">Jumlah</th><th title="Baris ini tidak dikenai PPN (mis. ongkir)">Tanpa PPN</th><th></th></tr></thead><tbody id="ln"></tbody></table></div>
   <p><button type="button" id="add">+ Baris</button> <button type="button" id="addn" title="Baris teks saja: tidak masuk stok, tidak masuk pembukuan">+ Catatan</button> <button type="button" id="newit" title="Barang/jasa yang belum ada di daftar item">+ Item baru</button></p>
@@ -241,7 +243,7 @@ async function viewNewInvoice(editId, fromPo) {
     $('#cust').value = c ? c.name : ''; $('#cust').dataset.id = inv.customer_id;
     $('#d').value = inv.inv_date; $('#terms').value = r2((new Date(inv.due_date) - new Date(inv.inv_date)) / 864e5);
     $('#po').value = inv.po_customer || ''; $('#proj').value = inv.project_name || ''; $('#sales').value = inv.sales_name || ''; $('#memo').value = (inv.memo || ''); $('#disc').value = rp(inv.discount); $('#ppn').checked = Number(inv.ppn_rate) > 0;
-    $('#pph').checked = !!inv.pph23_on; $('#ship').value = rp(inv.shipping || 0); $('#mode').value = inv.bill_mode || 'full';
+    $('#pph').checked = !!inv.pph23_on; $('#ship').value = rp(inv.shipping || 0); $('#shp').value = inv.shipper || ''; $('#tt').value = inv.terms_text || ''; $('#mode').value = inv.bill_mode || 'full';
     if (inv.bill_mode === 'dp') { if (inv.dp_pct) $('#dpp').value = String(Number(inv.dp_pct)).replace('.', ','); else $('#dpa').value = rp(inv.dp_amount); }
     if (inv.bill_mode === 'pelunasan') tb.dataset.pend = inv.dp_invoice_id;
     (ls || []).filter(l => !l.is_component).forEach(l => l.is_note ? addNote(l) : addLine({ ...l, sku: l.item?.sku, components: ls.filter(c => c.parent_id === l.id).map(c => ({ ...c, sku: c.item?.sku })) }));
@@ -270,6 +272,7 @@ async function viewNewInvoice(editId, fromPo) {
   autocomplete($('#cust'), customers, x => ({ main: x.name, sub: x.address || '', text: x.name + ' ' + (x.company || '') }), x => { if (x.terms_days != null) $('#terms').value = x.terms_days; },
     t => customerDialog(c => { $('#cust').value = c.name; $('#cust').dataset.id = c.id; }, t));
   $('#newc').onclick = () => customerDialog(c => { $('#cust').value = c.name; $('#cust').dataset.id = c.id; });
+  $('#edc').onclick = () => { const cid = +$('#cust').dataset.id; if (!cid) return toast('Pilih customer dulu', 1); editCustomer(cid, c => { $('#cust').value = c.name; }); };
   const loadDp = async (keep) => {
     const cid = +$('#cust').dataset.id, sel = $('#dpi'); if (!cid) { sel.innerHTML = '<option value="">— pilih customer dulu —</option>'; return; }
     const [{ data: dps }, { data: pls }] = await Promise.all([sb.from('v_invoice_list').select('id,inv_no,inv_date,dp_amount,dp_pct,doc_total,project_name').eq('customer_id', cid).eq('bill_mode', 'dp').neq('status', 'void').order('inv_date', { ascending: false }),
@@ -295,7 +298,7 @@ async function viewNewInvoice(editId, fromPo) {
     const mode = $('#mode').value;
     if (mode === 'pelunasan' && !$('#dpi').value) return toast('Pilih invoice DP yang dilunasi', 1);
     if (mode === 'dp' && !(num($('#dpa').value) > 0) && !(num($('#dpp').value.replace('.', ',')) > 0)) return toast('Isi DP (%) atau nominal DP', 1);
-    const opts = { bill_mode: mode, shipping: num($('#ship').value), pph23_on: $('#pph').checked,
+    const opts = { bill_mode: mode, shipping: num($('#ship').value), pph23_on: $('#pph').checked, shipper: $('#shp').value.trim(), terms_text: $('#tt').value.trim(),
       ...(mode === 'dp' ? (num($('#dpa').value) > 0 ? { dp_amount: num($('#dpa').value) } : { dp_pct: num($('#dpp').value.replace('.', ',')) }) : {}),
       ...(mode === 'pelunasan' ? { dp_invoice_id: +$('#dpi').value } : {}) };
     const lines = [];
@@ -324,20 +327,30 @@ async function viewNewInvoice(editId, fromPo) {
   });
 }
 
-function customerDialog(done, preName = '') {
+function customerDialog(done, preName = '', ed = null) {
   let dlg = $('#dlg'); if (!dlg) { dlg = document.createElement('div'); dlg.id = 'dlg'; app.appendChild(dlg); }
-  dlg.innerHTML = `<div class="card" style="margin-top:16px"><h2 style="margin-top:0">Customer baru</h2><form id="cf" class="grid2">
-  <label>Nama *<input id="cn" required></label><label>NPWP<input id="cnp"></label><label>Telepon<input id="cph"></label><label>Email<input id="cem" type="email"></label>
-  <label>Termin (hari)<input id="ct" type="number" min="0" value="30"></label><label style="grid-column:1/-1">Alamat<textarea id="cad" rows="2"></textarea></label>
+  dlg.innerHTML = `<div class="card" style="margin-top:16px"><h2 style="margin-top:0">${ed ? 'Edit data customer' : 'Customer baru'}</h2><form id="cf" class="grid2">
+  <label>Nama perusahaan *<input id="cn" required></label><label>Customer No<input id="cno" placeholder="mis. 408"></label>
+  <label>NPWP<input id="cnp" placeholder="mis. 001.849.635.6-073.000"></label><label>Telepon<input id="cph"></label><label>Email<input id="cem" type="email"></label>
+  <label>Termin (hari)<input id="ct" type="number" min="0" value="30"></label><label style="grid-column:1/-1">Alamat (boleh beberapa baris)<textarea id="cad" rows="3"></textarea></label>
+  ${ed ? '<p class="muted" style="grid-column:1/-1">Mengganti <b>nama</b> customer membuat riwayat arsip QB atas nama lama tidak ikut tersaring dengan nama baru.</p>' : ''}
   <p><button class="pri">Simpan customer</button> <button type="button" id="cx">Batal</button></p></form></div>`;
-  $('#cn').value = preName; $('#cx').onclick = () => dlg.innerHTML = ''; dlg.querySelector('input')?.focus();
+  $('#cn').value = ed?.name ?? preName;
+  if (ed) { $('#cno').value = ed.cust_no || ''; $('#cnp').value = ed.npwp || ''; $('#cph').value = ed.phone || ''; $('#cem').value = ed.email || ''; $('#ct').value = ed.terms_days ?? 0;
+    $('#cad').value = ed.address && ed.address !== ed.name ? ed.address : ''; }
+  $('#cx').onclick = () => dlg.innerHTML = ''; dlg.querySelector('input')?.focus(); dlg.scrollIntoView?.({ behavior: 'smooth' });
   $('#cf').addEventListener('submit', async e => {
     e.preventDefault(); e.stopPropagation();
     const name = $('#cn').value.trim();
-    const { data, error } = await sb.rpc('upsert_customer', { p_id: null, p_name: name, p_npwp: $('#cnp').value.trim() || null, p_phone: $('#cph').value.trim() || null, p_email: $('#cem').value.trim() || null, p_terms_days: +$('#ct').value || 0, p_address: $('#cad').value.trim() || null });
+    const { data, error } = await sb.rpc('upsert_customer', { p_id: ed?.id ?? null, p_name: name, p_npwp: $('#cnp').value.trim() || null, p_phone: $('#cph').value.trim() || null, p_email: $('#cem').value.trim() || null,
+      p_terms_days: +$('#ct').value || 0, p_address: $('#cad').value.trim() || null, p_cust_no: $('#cno').value.trim() || null });
     if (error) return toast(errMsg(error).includes('duplicate') ? 'Nama customer sudah ada' : errMsg(error), 1);
-    cache.cust = null; dlg.innerHTML = ''; toast('Customer ditambahkan'); done({ id: data, name });
+    cache.cust = null; dlg.innerHTML = ''; toast(ed ? 'Data customer diperbarui' : 'Customer ditambahkan'); done({ id: data, name });
   });
+}
+async function editCustomer(id, done) {
+  const { data: c, error } = await sb.from('contact').select('id,name,company,address,npwp,phone,email,terms_days,cust_no').eq('id', id).single();
+  if (error) return toast(errMsg(error), 1); customerDialog(done, '', c);
 }
 
 // ---- item / barang baru (belum ada di QB) ----
@@ -373,21 +386,56 @@ function fillNewItem(tb, sel, add, it, price) {
   add({ item_id: it.id, sku: it.sku, description: it.description || it.sku, qty: 1, price });
 }
 
+// angka total invoice tersimpan -> objek untuk invTotRows
+function invX(inv) {
+  const X = { hj: Number(inv.subtotal) - Number(inv.discount) + Number(inv.rounding || 0), dpp: Number(inv.dpp_other || 0), ppn: Number(inv.ppn), total: Number(inv.doc_total ?? (Number(inv.total) - Number(inv.shipping || 0) + Number(inv.pph23 || 0))),
+    mode: inv.bill_mode || 'full', dp: Number(inv.dp_amount || 0), dpPct: inv.dp_pct, dpNo: inv.dp_inv_no, ship: Number(inv.shipping || 0), pph: Number(inv.pph23 || 0), grand: Number(inv.total) };
+  X.bill = X.mode === 'dp' ? X.dp : X.mode === 'pelunasan' ? X.total - X.dp : X.total; return X;
+}
+const fdShort = d => { if (!d) return ''; const t = new Date(d + 'T00:00:00'); return `${t.getDate()} ${['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'][t.getMonth()]} ${String(t.getFullYear()).slice(2)}`; };
+// cetakan FAKTUR PENJUALAN (A4 berdiri)
+function fakturHtml(inv, c, lines, S) {
+  const rows = lines.filter(l => !l.is_component && !(l.is_note && l.note_hidden)); let no = 0;
+  const days = Math.round((new Date(inv.due_date) - new Date(inv.inv_date)) / 864e5);
+  const syarat = inv.terms_text || (days <= 0 ? 'CBD' : `${days} hari`);
+  const body = rows.map(l => l.is_note ? `<tr><td></td><td></td><td style="font-style:italic;white-space:pre-line">${esc(l.description)}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`
+    : `<tr><td class="c">${++no}</td><td></td><td>${esc(l.description)}</td><td class="num">${Number(l.qty).toLocaleString('id-ID', { maximumFractionDigits: 3 })}</td><td class="c">${esc(l.item?.uom || (l.item ? 'pcs' : ''))}</td><td class="num">${rp(l.price)}</td><td class="c">-</td><td class="num">${rp(l.price)}</td><td class="num">${rp(l.amount)}</td></tr>`).join('');
+  const fill = Math.max(12, 125 - rows.length * 5);
+  return `<div class="print-only fk">
+  <div class="fk-t">FAKTUR PENJUALAN</div>
+  <div class="fk-top"><table class="fk-cust"><tr><td>Customer No</td><td>: ${esc(c?.cust_no || '')}</td></tr><tr><td>Company Name</td><td>: ${esc(c?.name || '')}</td></tr>
+    <tr><td>Address</td><td style="white-space:pre-line">: ${esc(c?.address && c.address !== c.name ? c.address : '')}</td></tr><tr><td>NPWP</td><td>: ${esc(c?.npwp || '')}</td></tr></table>
+    <div class="fk-co"><b>${esc(C.company.replace(/^PT /, 'PT. '))}</b><div style="white-space:pre-line">${esc(S.company_address || '')}</div></div></div>
+  <table class="fk-grid"><tr><th>No. Faktur</th><th>Tgl. Faktur</th><th>Due date</th><th>Pengirim</th><th>Syarat</th><th style="width:38%">No. PO</th></tr>
+    <tr><td class="c">${esc(inv.inv_no)}</td><td class="c">${fdShort(inv.inv_date)}</td><td class="c">${fdShort(inv.due_date)}</td><td class="c">${esc(inv.shipper || '')}</td><td class="c">${esc(syarat)}</td><td class="c">${esc(inv.po_customer || '')}</td></tr></table>
+  <table class="fk-grid fk-lines"><thead><tr><th style="width:5%">No.</th><th style="width:9%">Barang</th><th>Deskripsi Barang</th><th colspan="2" style="width:9%">Qty</th><th style="width:13%">Harga Satuan</th><th style="width:9%">% Diskon</th><th style="width:13%"></th><th style="width:13%">Jumlah</th></tr></thead>
+    <tbody>${body}<tr class="fill"><td style="height:${fill}mm"></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr></tbody></table>
+  <div class="fk-bot"><div class="fk-note">${inv.project_name ? `Proyek: ${esc(inv.project_name)}<br>` : ''}${inv.memo ? esc(inv.memo) + '<br>' : ''}<br>${esc(S.invoice_footer_note || '')}</div>
+    <div class="tot fk-tot">${invTotRows(invX(inv), inv.print_hide || [])}</div></div>
+  <div class="fk-foot"><div class="fk-bank">${esc(S.invoice_bank_note || '')}</div>
+    <div class="fk-sig">Diterima dalam keadaan baik<div class="fk-sp"></div>..................................<br>Nama &amp; cap perusahaan</div>
+    <div class="fk-sig">Authorized Signature<div class="fk-sp"></div>(&nbsp;&nbsp;&nbsp;&nbsp;${esc(S.invoice_signer || '')}&nbsp;&nbsp;&nbsp;&nbsp;)</div></div>
+</div>`;
+}
+
 // ---------------- detail invoice (+ cetak) ----------------
 async function viewInvoice(id) {
   const [{ data: inv, error }, { data: lines }, { data: pays }] = await Promise.all([
     sb.from('v_invoice_list').select('*').eq('id', id).single(),
-    sb.from('sales_invoice_line').select('id,parent_id,is_component,is_note,note_hidden,description,qty,price,amount,no_ppn,cost_at_sale,item:item_id(sku)').eq('invoice_id', id).order('id'),
+    sb.from('sales_invoice_line').select('id,parent_id,is_component,is_note,note_hidden,description,qty,price,amount,no_ppn,cost_at_sale,item:item_id(sku,uom)').eq('invoice_id', id).order('id'),
     sb.from('payment_apply').select('amount,payment:payment_id(id,pay_date,ref_no,bank:bank_acc_id(full_name))').eq('invoice_id', id)]);
   if (error) return toast(errMsg(error), 1);
-  const { data: c } = await sb.from('contact').select('name,address,npwp').eq('id', inv.customer_id).single();
+  const [{ data: c }, { data: sets }] = await Promise.all([sb.from('contact').select('id,name,address,npwp,cust_no,terms_days').eq('id', inv.customer_id).single(),
+    sb.from('app_setting').select('key,value').in('key', ['company_address', 'invoice_bank_note', 'invoice_footer_note', 'invoice_signer'])]);
+  const S = Object.fromEntries((sets || []).map(x => [x.key, x.value]));
   app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button>
+  ${can('sales', 'finance') ? '<button id="edcust" title="Alamat, NPWP, Customer No untuk cetakan">✎ Data customer</button>' : ''}
   ${inv.status === 'open' ? `<button class="pri" onclick="location.hash='#bayar-c${inv.customer_id}'">Terima pembayaran</button>` : ''}
   <button onclick="window.print()">Cetak</button>
   ${['open', 'paid'].includes(inv.status) && can('sales', 'finance') ? `<a class="btn" href="#inv-edit-${id}">Edit invoice</a>` : ''}
   ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && can('finance') ? '<button class="danger" id="void">Batalkan invoice</button>' : ''}</div>
-  <div class="card">
-  <div class="print-only"><b style="font-size:18px">${esc(C.company)}</b><br></div>
+  ${fakturHtml(inv, c, lines || [], S)}
+  <div class="card no-print">
   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
     <div><h1 style="margin:0">INVOICE</h1><div style="font-size:18px;font-weight:600">${esc(inv.inv_no)}</div>
     <span class="pill p-${inv.status}">${{open:'Belum lunas',paid:'Lunas',void:'Batal'}[inv.status]}</span>${inv.from_qb ? ' <span class="pill p-void">dari QuickBooks</span>' : ''}</div>
@@ -410,6 +458,7 @@ async function viewInvoice(id) {
   ${inv.memo ? `<p class="muted">Catatan: ${esc(inv.memo)}</p>` : ''}
   ${(pays || []).length ? `<h2 class="no-print">Pembayaran</h2><table class="no-print"><tbody>${pays.map(p => `<tr><td>${fdate(p.payment?.pay_date)}</td><td>${esc(p.payment?.bank?.full_name || '')}</td><td>${esc(p.payment?.ref_no || '')}</td><td class="num">${rp(p.amount)}</td><td>${can('finance') ? `<button class="danger vp" data-p="${p.payment?.id}">Batalkan</button>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}
   </div>`;
+  $('#edcust')?.addEventListener('click', () => editCustomer(inv.customer_id, () => viewInvoice(id)));
   app.querySelectorAll('.ph').forEach(cb => cb.onchange = async () => {
     const hide = [...app.querySelectorAll('.ph')].filter(x => !x.checked).map(x => x.dataset.k);
     const { error } = await sb.rpc('set_invoice_print_hide', { p_id: id, p_hide: hide }); if (error) return toast(errMsg(error), 1);
