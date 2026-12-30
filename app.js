@@ -335,25 +335,32 @@ function customerDialog(done, preName = '', ed = null) {
   let dlg = $('#dlg'); if (!dlg) { dlg = document.createElement('div'); dlg.id = 'dlg'; app.appendChild(dlg); }
   dlg.innerHTML = `<div class="card" style="margin-top:16px"><h2 style="margin-top:0">${ed ? 'Edit data customer' : 'Customer baru'}</h2><form id="cf" class="grid2">
   <label>Nama perusahaan *<input id="cn" required></label><label>Customer No<input id="cno" placeholder="mis. 408"></label>
-  <label>NPWP<input id="cnp" placeholder="mis. 001.849.635.6-073.000"></label><label>Telepon<input id="cph"></label><label>Email<input id="cem" type="email"></label>
-  <label>Termin (hari)<input id="ct" type="number" min="0" value="30"></label><label style="grid-column:1/-1">Alamat (boleh beberapa baris)<textarea id="cad" rows="3"></textarea></label>
-  ${ed ? '<p class="muted" style="grid-column:1/-1">Mengganti <b>nama</b> customer membuat riwayat arsip QB atas nama lama tidak ikut tersaring dengan nama baru.</p>' : ''}
+  <label>Identitas pajak<select id="ctt"><option value="npwp">NPWP</option><option value="nik">NIK (perorangan)</option></select></label><label>Telepon<input id="cph"></label>
+  <label class="cnpw">NPWP<input id="cnp" placeholder="mis. 001.849.635.6-073.000"></label>
+  <label class="cnik">NIK (16 digit)<input id="cnk" inputmode="numeric" maxlength="20" placeholder="16 digit sesuai KTP"></label><label class="cnik">Nama pemilik NIK<input id="cnn" placeholder="sesuai KTP"></label>
+  <label>Email<input id="cem" type="email"></label><label>Termin (hari)<input id="ct" type="number" min="0" value="30"></label>
+  <label style="grid-column:1/-1"><span id="cadl">Alamat NPWP</span> <small class="muted">(dipakai di cetakan PT / faktur)</small><textarea id="cad" rows="3"></textarea></label>
+  <label style="grid-column:1/-1">Alamat toko <small class="muted">(dipakai di cetakan Toko; kosong = pakai alamat NPWP)</small><textarea id="cas" rows="3"></textarea></label>
+  ${ed ? '<p class="muted" style="grid-column:1/-1">Mengganti <b>nama</b> customer ikut mengganti nama di arsip QB dan riwayat bank.</p>' : ''}
   <p><button class="pri">Simpan customer</button> <button type="button" id="cx">Batal</button></p></form></div>`;
   $('#cn').value = ed?.name ?? preName;
   if (ed) { $('#cno').value = ed.cust_no || ''; $('#cnp').value = ed.npwp || ''; $('#cph').value = ed.phone || ''; $('#cem').value = ed.email || ''; $('#ct').value = ed.terms_days ?? 0;
-    $('#cad').value = ed.address && ed.address !== ed.name ? ed.address : ''; }
+    $('#cad').value = ed.address && ed.address !== ed.name ? ed.address : ''; $('#cas').value = ed.address_store || ''; $('#ctt').value = ed.tax_id_type || 'npwp'; $('#cnk').value = ed.nik || ''; $('#cnn').value = ed.nik_name || ''; }
+  const tt = () => { const nik = $('#ctt').value === 'nik'; dlg.querySelectorAll('.cnik').forEach(x => x.style.display = nik ? '' : 'none'); dlg.querySelector('.cnpw').style.display = nik ? 'none' : ''; $('#cadl').textContent = nik ? 'Alamat sesuai KTP' : 'Alamat NPWP'; };
+  $('#ctt').onchange = tt; tt();
   $('#cx').onclick = () => dlg.innerHTML = ''; dlg.querySelector('input')?.focus(); dlg.scrollIntoView?.({ behavior: 'smooth' });
   $('#cf').addEventListener('submit', async e => {
     e.preventDefault(); e.stopPropagation();
-    const name = $('#cn').value.trim();
-    const { data, error } = await sb.rpc('upsert_customer', { p_id: ed?.id ?? null, p_name: name, p_npwp: $('#cnp').value.trim() || null, p_phone: $('#cph').value.trim() || null, p_email: $('#cem').value.trim() || null,
+    const name = $('#cn').value.trim(), nik = $('#cnk').value.replace(/\D/g, '');
+    if ($('#ctt').value === 'nik' && nik && nik.length !== 16) return toast('NIK harus 16 digit (sekarang ' + nik.length + ')', 1);
+    const { data, error } = await sb.rpc('upsert_customer', { p_address_store: $('#cas').value.trim() || null, p_tax_id_type: $('#ctt').value, p_nik: nik || null, p_nik_name: $('#cnn').value.trim() || null, p_id: ed?.id ?? null, p_name: name, p_npwp: $('#cnp').value.trim() || null, p_phone: $('#cph').value.trim() || null, p_email: $('#cem').value.trim() || null,
       p_terms_days: +$('#ct').value || 0, p_address: $('#cad').value.trim() || null, p_cust_no: $('#cno').value.trim() || null });
     if (error) return toast(errMsg(error).includes('duplicate') ? 'Nama customer sudah ada' : errMsg(error), 1);
     cache.cust = null; dlg.innerHTML = ''; toast(ed ? 'Data customer diperbarui' : 'Customer ditambahkan'); done({ id: data, name });
   });
 }
 async function editCustomer(id, done) {
-  const { data: c, error } = await sb.from('contact').select('id,name,company,address,npwp,phone,email,terms_days,cust_no').eq('id', id).single();
+  const { data: c, error } = await sb.from('contact').select('id,name,company,address,npwp,phone,email,terms_days,cust_no,address_store,tax_id_type,nik,nik_name').eq('id', id).single();
   if (error) return toast(errMsg(error), 1); customerDialog(done, '', c);
 }
 
@@ -421,7 +428,7 @@ function fakturHtml(inv, c, lines, S) {
   return `<div class="fk">
   <div class="fk-top"><div><div class="fk-t">FAKTUR PENJUALAN</div>
     <table class="fk-cust"><tr><td>Company Name</td><td>: ${esc(c?.name || '')}</td></tr>
-    <tr><td>Address</td><td style="white-space:pre-line">: ${esc(c?.address && c.address !== c.name ? c.address : '')}</td></tr><tr><td>NPWP</td><td>: ${esc(c?.npwp || '')}</td></tr></table></div>
+    <tr><td>Address</td><td style="white-space:pre-line">: ${esc(c?.address && c.address !== c.name ? c.address : '')}</td></tr>${c?.tax_id_type === 'nik' ? `<tr><td>NIK</td><td>: ${esc(c.nik || '')}</td></tr><tr><td>Nama (NIK)</td><td>: ${esc(c.nik_name || '')}</td></tr>` : `<tr><td>NPWP</td><td>: ${esc(c?.npwp || '')}</td></tr>`}</table></div>
     <div class="fk-co"><b>${esc(C.company.replace(/^PT /, 'PT. '))}</b><div style="white-space:pre-line">${esc(S.company_address || '')}</div></div></div>
   <table class="fk-grid"><thead><tr><th>No. Faktur</th><th>Tgl. Faktur</th><th>Due date</th><th>Pengirim</th><th>Syarat</th><th style="width:34%">No. PO</th></tr></thead>
     <tbody><tr><td class="c">${esc(fakturNo(inv.inv_no))}</td><td class="c">${fdShort(inv.inv_date)}</td><td class="c">${fdShort(inv.due_date)}</td><td class="c">${esc(inv.shipper || '')}</td><td class="c">${esc(syarat)}</td><td class="c">${esc(inv.po_customer || '')}</td></tr></tbody></table>
@@ -454,7 +461,7 @@ function tokoHtml(inv, c, lines) {
   return `<div class="tk">
   <div class="tk-top"><div class="tk-boxes"><table class="tk-g"><tr><th>P.O. Number</th><th>No Invoice</th><th rowspan="2" class="tk-net">${esc(syarat)}</th><th>Jatuh Tempo</th></tr>
       <tr><td>${esc(inv.po_customer || '')}</td><td>${esc(inv.inv_no)}</td><td>${fd(inv.due_date)}</td></tr></table></div>
-    <div class="tk-right"><div class="tk-date">${fd(inv.inv_date)}</div><div class="tk-cust">${esc(c?.name || '')}${c?.address && c.address !== c.name ? `<div class="tk-addr">${esc(c.address)}</div>` : ''}</div></div></div>
+    <div class="tk-right"><div class="tk-date">${fd(inv.inv_date)}</div><div class="tk-cust">${esc(c?.name || '')}${(() => { const a = c?.address_store || (c?.address !== c?.name ? c?.address : ''); return a ? `<div class="tk-addr">${esc(a)}</div>` : ''; })()}</div></div></div>
   <table class="tk-g tk-lines"><thead><tr><th style="width:11%">Qty</th><th>Nama Barang</th><th style="width:17%">Harga Satuan</th><th style="width:17%">Jumlah</th></tr></thead>
     <tbody>${body}<tr class="fill"><td style="height:${fill}mm"></td><td></td><td></td><td></td></tr></tbody></table>
   <div class="tk-sum">${ship ? `<span>Ongkir Rp. <b class="tk-box">${rp(ship)}</b></span>` : ''}<span>Jumlah Rp. <b class="tk-box">${rp(inv.total)}</b></span></div>
@@ -469,7 +476,7 @@ async function viewInvoice(id) {
     sb.from('sales_invoice_line').select('id,parent_id,is_component,is_note,note_hidden,description,qty,price,amount,disc_pct,no_ppn,cost_at_sale,disp_role,item:item_id(sku,uom)').eq('invoice_id', id).order('id'),
     sb.from('payment_apply').select('amount,payment:payment_id(id,pay_date,ref_no,bank:bank_acc_id(full_name))').eq('invoice_id', id)]);
   if (error) return toast(errMsg(error), 1);
-  const [{ data: c }, { data: sets }] = await Promise.all([sb.from('contact').select('id,name,address,npwp,cust_no,terms_days').eq('id', inv.customer_id).single(),
+  const [{ data: c }, { data: sets }] = await Promise.all([sb.from('contact').select('id,name,address,npwp,cust_no,terms_days,address_store,tax_id_type,nik,nik_name').eq('id', inv.customer_id).single(),
     sb.from('app_setting').select('key,value').in('key', ['company_address', 'invoice_bank_note', 'invoice_footer_note', 'invoice_signer'])]);
   const S = Object.fromEntries((sets || []).map(x => [x.key, x.value]));
   if (inv.from_qb) { const { data: dx } = await sb.from('sales_invoice').select('disp_mode,disp_dp_amount,disp_dp_pct').eq('id', id).single(); Object.assign(inv, dx || {}); }
@@ -489,7 +496,7 @@ async function viewInvoice(id) {
   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
     <div><h1 style="margin:0">INVOICE</h1><div style="font-size:18px;font-weight:600">${esc(inv.inv_no)}</div>
     <span class="pill p-${inv.status}">${{open:'Belum lunas',paid:'Lunas',void:'Batal'}[inv.status]}</span>${inv.from_qb ? ' <span class="pill p-void">dari QuickBooks</span>' : ''}</div>
-    <div><div class="muted">Kepada</div><b>${esc(c?.name)}</b><div style="white-space:pre-line">${esc(c?.address || '')}</div>${c?.npwp ? `<div>NPWP ${esc(c.npwp)}</div>` : ''}</div>
+    <div><div class="muted">Kepada</div><b>${esc(c?.name)}</b><div style="white-space:pre-line">${esc(c?.address || '')}</div>${c?.tax_id_type === 'nik' ? (c.nik ? `<div>NIK ${esc(c.nik)}${c.nik_name ? ' a.n. ' + esc(c.nik_name) : ''}</div>` : '') : c?.npwp ? `<div>NPWP ${esc(c.npwp)}</div>` : ''}${c?.address_store ? `<div class="muted" style="white-space:pre-line">Toko: ${esc(c.address_store)}</div>` : ''}</div>
     <div><div>Tanggal: <b>${fdate(inv.inv_date)}</b></div><div>Jatuh tempo: <b>${fdate(inv.due_date)}</b></div>${inv.po_customer ? `<div>PO: <b>${esc(inv.po_customer)}</b></div>` : ''}${inv.project_name ? `<div>Proyek: <b>${esc(inv.project_name)}</b></div>` : ''}${inv.sales_name ? `<div>Sales: <b>${esc(inv.sales_name)}</b></div>` : ''}</div>
   </div>
   <div class="scroll" style="margin-top:16px"><table><thead><tr><th>#</th><th>Item</th><th>Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th>${dnOn ? '<th class="num" title="Jumlah × 11/12, tidak dicetak">DPP Nilai Lain</th>' : ''}</tr></thead><tbody>
