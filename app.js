@@ -223,11 +223,15 @@ async function viewNewInvoice(editId, fromPo) {
     let sub = 0, tax = 0; [...tb.querySelectorAll(':scope > tr.ln')].forEach(r => { const a = lamt(r); $('.am', r).textContent = rp(a); $('.dn', r).textContent = (tb.dataset.qb ? qbHasPpn && !isPpnSku($('.it', r).value) && qbRole({ sku: $('.it', r).value, descr: $('.ds', r).value }) === 'item' : $('#ppn').checked) && !$('.np', r).checked ? rp(r2(a * 11 / 12)) : '-'; sub += a; if (!$('.np', r).checked) tax += a; });
     let jasa = 0; [...tb.querySelectorAll(':scope > tr.ln')].forEach(r => { if ($('.sv', r).checked) jasa += lamt(r); });
     const disc = num($('#disc').value), T = invTotals(sub, tax, disc, $('#ppn').checked), mode = $('#mode').value;
-    $('#dpbox').hidden = mode !== 'dp'; $('#plbox').hidden = mode !== 'pelunasan';
+    const QB = !!tb.dataset.qb, dpA = num($('#dpa').value), dpP = num($('#dpp').value.replace('.', ','));
+    $('#dpbox').hidden = !(mode === 'dp' || (QB && mode === 'pelunasan')); $('#plbox').hidden = QB || mode !== 'pelunasan';
     const dsel = $('#dpi').selectedOptions[0];
-    const B = invBill(T, sub, jasa, disc, { mode, dpPct: num($('#dpp').value.replace('.', ',')), dpAmt: num($('#dpa').value), prevDp: dsel?.dataset.dp ? +dsel.dataset.dp : 0, pph: $('#pph').checked, ship: num($('#ship').value) });
+    let B = invBill(T, sub, jasa, disc, { mode, dpPct: dpP, dpAmt: dpA, prevDp: dsel?.dataset.dp ? +dsel.dataset.dp : 0, pph: $('#pph').checked, ship: num($('#ship').value) });
+    if (QB) { // invoice QB: ongkir & PPh 23 nyata (penuh), DP/pelunasan hanya tampilan
+      const B0 = invBill(T, sub, jasa, disc, { mode: 'full', pph: $('#pph').checked, ship: num($('#ship').value) }), dp = dpA > 0 ? dpA : R0(T.total * dpP / 100);
+      B = { ...B0, dp: mode === 'full' ? 0 : dp, bill: mode === 'dp' ? dp : mode === 'pelunasan' ? T.total - dp : T.total }; }
     $('#tot').innerHTML = (tax < sub ? `<div class="muted"><span>Tanpa PPN</span><span class="num">${rp(sub - tax)}</span></div>` : '')
-      + invTotRows({ ...T, ...B, mode, dpPct: mode === 'dp' && !num($('#dpa').value) ? num($('#dpp').value.replace('.', ',')) : (dsel?.dataset.pct ? +dsel.dataset.pct : null) })
+      + invTotRows({ ...T, ...B, mode, qb: QB && !$('#ppn').checked, dpPct: (mode === 'dp' || QB) && !dpA ? dpP : (dsel?.dataset.pct ? +dsel.dataset.pct : null) })
       + (jasa && $('#pph').checked ? `<div class="muted"><span>dasar PPh 23 (jasa)</span><span class="num">${rp(jasa)}</span></div>` : '')
       + `<div class="g"><span>Ditagih</span><span class="num">Rp ${rp(B.grand)}</span></div>`;
   };
@@ -242,14 +246,15 @@ async function viewNewInvoice(editId, fromPo) {
     if (note) $('#ttl').insertAdjacentHTML('afterend', `<p class="muted" style="margin-top:-4px">${esc(note)}</p>`);
     const c = (await customers()).find(x => x.id === inv.customer_id);
     $('#ttl').textContent = 'Edit invoice ' + inv.inv_no; $('#invno').value = inv.inv_no; if (inv.qb_txn_id) $('#invno').disabled = true;
-    if (inv.qb_txn_id) { tb.dataset.qb = '1'; ['pph', 'ship', 'mode'].forEach(i => $('#' + i).closest('label').hidden = true);
-      $('#mode').closest('label').insertAdjacentHTML('afterend', '<p class="muted">DP / pelunasan / ongkir / PPh 23 untuk invoice QB diatur di halaman invoice (bagian <b>Tampilan tagihan</b>) — hanya tampilan, total tidak berubah. Baris ONGKIR / PPh di sini tetap baris biasa.</p>'); }
+    if (inv.qb_txn_id) { tb.dataset.qb = '1';
+      $('#mode').closest('label').insertAdjacentHTML('afterend', '<p class="muted" style="font-size:13px">Invoice pindahan QB: ongkir &amp; PPh 23 dicatat ke pembukuan (piutang ikut berubah). DP / pelunasan hanya tampilan — piutang tetap sebesar total invoice, isi DP nominal atau %.</p>'); }
     $('#cust').value = c ? c.name : ''; $('#cust').dataset.id = inv.customer_id;
     $('#d').value = inv.inv_date; $('#terms').value = r2((new Date(inv.due_date) - new Date(inv.inv_date)) / 864e5);
     $('#po').value = inv.po_customer || ''; $('#proj').value = inv.project_name || ''; $('#sales').value = inv.sales_name || ''; $('#memo').value = (inv.memo || ''); $('#disc').value = rp(inv.discount); $('#ppn').checked = Number(inv.ppn_rate) > 0;
     $('#pph').checked = !!inv.pph23_on; $('#ship').value = rp(inv.shipping || 0); $('#shp').value = inv.shipper || ''; $('#tt').value = inv.terms_text || ''; $('#mode').value = inv.bill_mode || 'full';
-    if (inv.bill_mode === 'dp') { if (inv.dp_pct) $('#dpp').value = String(Number(inv.dp_pct)).replace('.', ','); else $('#dpa').value = rp(inv.dp_amount); }
-    if (inv.bill_mode === 'pelunasan') tb.dataset.pend = inv.dp_invoice_id;
+    if (inv.qb_txn_id) { $('#mode').value = inv.disp_mode || 'full'; if (inv.disp_dp_amount) { $('#dpa').value = rp(inv.disp_dp_amount); $('#dpp').value = ''; } else if (inv.disp_dp_pct) $('#dpp').value = String(Number(inv.disp_dp_pct)).replace('.', ','); }
+    else { if (inv.bill_mode === 'dp') { if (inv.dp_pct) $('#dpp').value = String(Number(inv.dp_pct)).replace('.', ','); else $('#dpa').value = rp(inv.dp_amount); }
+    if (inv.bill_mode === 'pelunasan') tb.dataset.pend = inv.dp_invoice_id; }
     (ls || []).filter(l => !l.is_component).forEach(l => l.is_note ? addNote(l) : addLine({ ...l, sku: l.item?.sku, components: ls.filter(c => c.parent_id === l.id).map(c => ({ ...c, sku: c.item?.sku })) }));
     $('#save').textContent = 'Simpan perubahan';
   } else if (fromPo) {
@@ -300,11 +305,12 @@ async function viewNewInvoice(editId, fromPo) {
     e.preventDefault();
     const cid = +$('#cust').dataset.id; if (!cid) return toast('Pilih customer dari daftar — kalau belum ada, klik "+ Customer baru"', 1);
     const mode = $('#mode').value;
-    if (mode === 'pelunasan' && !$('#dpi').value) return toast('Pilih invoice DP yang dilunasi', 1);
-    if (mode === 'dp' && !(num($('#dpa').value) > 0) && !(num($('#dpp').value.replace('.', ',')) > 0)) return toast('Isi DP (%) atau nominal DP', 1);
+    const QB = !!tb.dataset.qb;
+    if (mode === 'pelunasan' && !QB && !$('#dpi').value) return toast('Pilih invoice DP yang dilunasi', 1);
+    if ((mode === 'dp' || (QB && mode === 'pelunasan')) && !(num($('#dpa').value) > 0) && !(num($('#dpp').value.replace('.', ',')) > 0)) return toast('Isi DP (%) atau nominal DP', 1);
     const opts = { bill_mode: mode, shipping: num($('#ship').value), pph23_on: $('#pph').checked, shipper: $('#shp').value.trim(), terms_text: $('#tt').value.trim(),
-      ...(mode === 'dp' ? (num($('#dpa').value) > 0 ? { dp_amount: num($('#dpa').value) } : { dp_pct: num($('#dpp').value.replace('.', ',')) }) : {}),
-      ...(mode === 'pelunasan' ? { dp_invoice_id: +$('#dpi').value } : {}) };
+      ...(mode === 'dp' || (QB && mode === 'pelunasan') ? (num($('#dpa').value) > 0 ? { dp_amount: num($('#dpa').value) } : { dp_pct: num($('#dpp').value.replace('.', ',')) }) : {}),
+      ...(mode === 'pelunasan' && !QB ? { dp_invoice_id: +$('#dpi').value } : {}) };
     const lines = [];
     for (const r of tb.querySelectorAll(':scope > tr.ln, :scope > tr.nt')) {
       if (r.classList.contains('nt')) { const d = $('.nd', r).value.trim(); if (d) lines.push({ is_note: true, description: d, note_hidden: $('.nh', r).checked }); continue; }
@@ -408,9 +414,10 @@ const isPpnSku = x => String(x || '').trim().toUpperCase() === 'PPN';
 const qbLineRole = l => qbRole({ role: l.disp_role, sku: l.item?.sku, descr: l.description });
 function qbInvX(inv, lines) {
   const L = (lines || []).filter(l => !l.is_component && !l.is_note), sum = r => L.filter(l => qbLineRole(l) === r).reduce((t, l) => t + Number(l.amount || 0), 0);
-  const grand = Number(inv.total), ship = r2(sum('ship')), pph = r2(Math.abs(sum('pph'))), total = r2(grand - ship + pph);
+  const grand = Number(inv.total), ship = r2(sum('ship') + Number(inv.shipping || 0)), pph = r2(Math.abs(sum('pph')) + Number(inv.pph23 || 0)), total = r2(grand - ship + pph);
   const mode = inv.disp_mode || 'full', dp = Number(inv.disp_dp_amount || (inv.disp_dp_pct ? R0(total * inv.disp_dp_pct / 100) : 0));
-  return { qb: true, hj: total, hj0: total, disc: 0, dpp: 0, ppn: 0, total, mode, dp, dpPct: inv.disp_dp_pct, ship, pph, grand,
+  const base = Number(inv.ppn) > 0 ? { ...invX(inv), qb: false } : { qb: true, hj: total, hj0: total, disc: 0, dpp: 0, ppn: 0 };
+  return { ...base, total, mode, dp, dpPct: inv.disp_dp_pct, ship, pph, grand,
     bill: mode === 'dp' ? dp : mode === 'pelunasan' ? total - dp : total };
 }
 const invXL = (inv, lines) => inv.from_qb || inv.qb_txn_id ? qbInvX(inv, lines) : invX(inv);
