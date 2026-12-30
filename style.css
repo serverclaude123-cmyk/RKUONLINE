@@ -51,7 +51,7 @@ nav a[hidden]{display:none!important}
 .fk .fk-t{font-size:16px;font-weight:700;margin-bottom:28px}
 .fk .fk-top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:8px}
 .fk table{border-collapse:collapse;width:auto}.fk td,.fk th{background:none;color:#000;font-size:11px;letter-spacing:0;text-transform:none}
-.fk .fk-cust td{border:0;padding:0 6px 1px 0;vertical-align:top;font-weight:700}
+.fk .fk-cust td{border:0;padding:0 6px 1px 0;vertical-align:top;font-weight:700}.fk-cust td.k{white-space:nowrap}.fk-cust td.cl{padding-right:4px}
 .fk .fk-co{font-weight:700;width:44%;margin-top:0}.fk .fk-co b{font-size:14px;display:block;margin-bottom:2px}
 .fk .fk-grid{width:100%}.fk .fk-grid th,.fk .fk-grid td{border:.75pt solid #000;padding:2px 4px}.fk .fk-grid th{font-weight:700;text-align:center;white-space:nowrap}
 .fk .fk-grid + .fk-grid{margin-top:-.75pt}
