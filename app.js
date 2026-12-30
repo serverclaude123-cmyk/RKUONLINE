@@ -830,7 +830,8 @@ async function viewUtang() {
 }
 
 // ---------- daftar PO / bill ----------
-const PST = { open: 'Terbuka', partial: 'Diterima sebagian', closed: 'Selesai', paid: 'Lunas', void: 'Batal' };
+const PST = { open: 'Menunggu barang', partial: 'Diterima sebagian', closed: 'Selesai', paid: 'Lunas', void: 'Batal' };   // status PO = penerimaan barang
+const BST = { open: 'Belum lunas', partial: 'Belum lunas', paid: 'Lunas', closed: 'Lunas', void: 'Batal' };          // status bill = pembayaran
 async function viewPOs() {
   app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Purchase order</h1>${isBuy() ? '<a class="btn pri" href="#po-baru">+ PO baru</a>' : ''}</div>
   <div class="bar"><input id="q" placeholder="No. PO / vendor / proyek / barang (mis. ik60n 16a)" style="flex:1"><select id="st"><option value="act">Belum selesai</option><option value="">Semua (+ arsip QB)</option><option value="closed">Selesai</option></select><label>Dari<input id="d1" type="date"></label><label>Sampai<input id="d2" type="date"></label></div>
@@ -865,7 +866,7 @@ async function viewBills(vendorId) {
     const st = $('#st').value; if (st) q = q.eq('status', st);
     const t = $('#q').value.trim(); if (t) q = q.or(`bill_no.ilike.%${t.replace(/[,()]/g, ' ')}%,vendor.ilike.%${t.replace(/[,()]/g, ' ')}%`);
     const { data, error } = await q; if (error) return toast(errMsg(error), 1);
-    $('#tb').innerHTML = data.map(r => `<tr class="click" data-i="${r.id}"><td>${esc(r.bill_no || '(tanpa no.)')}${r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.bill_date)}</td><td>${fdate(r.due_date)}${r.status === 'open' && r.days_overdue > 0 ? ` <small style="color:var(--bad)">+${r.days_overdue}h</small>` : ''}</td><td>${esc(r.vendor)}</td><td class="num">${rp(r.total)}</td><td class="num">${rp(r.balance)}</td><td><span class="pill p-${r.status}">${PST[r.status] || r.status}</span></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Tidak ada bill</td></tr>';
+    $('#tb').innerHTML = data.map(r => `<tr class="click" data-i="${r.id}"><td>${esc(r.bill_no || '(tanpa no.)')}${r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.bill_date)}</td><td>${fdate(r.due_date)}${r.status === 'open' && r.days_overdue > 0 ? ` <small style="color:var(--bad)">+${r.days_overdue}h</small>` : ''}</td><td>${esc(r.vendor)}</td><td class="num">${rp(r.total)}</td><td class="num">${rp(r.balance)}</td><td><span class="pill p-${r.status}">${BST[r.status] || r.status}</span></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Tidak ada bill</td></tr>';
     $('#cnt').textContent = `${data.length} bill` + (data.length >= 300 ? ' (300 terbaru)' : '');
   };
   let h; $('#q').addEventListener('input', () => { if ($('#q').value.trim() && ['open', 'act'].includes($('#st').value)) $('#st').value = ''; clearTimeout(h); h = setTimeout(load, 300); }); $('#st').addEventListener('change', load);
@@ -957,7 +958,7 @@ async function loadPoRelated(args) {
   const tot = B.reduce((t, b) => t + Number(b.total || 0), 0), paid = B.reduce((t, b) => t + Number(b.paid || 0), 0), bal = B.reduce((t, b) => t + Number(b.balance || 0), 0);
   el.innerHTML = `<h2>Bill & pembayaran</h2>${B.length ? `<table><thead><tr><th>No. bill</th><th>Tanggal</th><th class="num">Total</th><th class="num">Dibayar</th><th class="num">Sisa</th><th>Status</th><th>Keterangan</th></tr></thead><tbody>
     ${B.map(b => `<tr class="click" data-h="${b.src === 'app' ? '#bill-' + b.id : '#qb-' + encodeURIComponent(b.txn)}"><td>${esc(b.no || '')}</td><td>${fdate(b.date)}</td><td class="num">${rp(b.total)}</td>
-      <td class="num">${b.paid == null ? '-' : rp(b.paid)}</td><td class="num">${b.balance == null ? '-' : rp(b.balance)}</td><td>${PST[b.status] || esc(b.status || '')}</td><td class="muted" style="font-size:12px">${esc(b.how)}</td></tr>`).join('')}
+      <td class="num">${b.paid == null ? '-' : rp(b.paid)}</td><td class="num">${b.balance == null ? '-' : rp(b.balance)}</td><td>${BST[b.status] || esc(b.status || '')}</td><td class="muted" style="font-size:12px">${esc(b.how)}</td></tr>`).join('')}
     </tbody>${B.length > 1 ? `<tfoot><tr><th colspan="2">Total</th><th class="num">${rp(tot)}</th><th class="num">${rp(paid)}</th><th class="num">${rp(bal)}</th><th colspan="2"></th></tr></tfoot>` : ''}</table>`
     : '<p class="muted">Belum ada bill yang tertaut atau cocok dengan PO ini.</p>'}
   ${P.length ? `<h3 style="margin-top:14px">Pembayaran (RKU Online)</h3><table><thead><tr><th>Tanggal</th><th>Bank</th><th>Ref</th><th>Untuk bill</th><th class="num">Jumlah</th></tr></thead><tbody>
@@ -1061,7 +1062,7 @@ async function viewBill(id) {
   if (error) return toast(errMsg(error), 1);
   app.innerHTML = `<div class="bar"><button onclick="history.back()">← Kembali</button>${b.status === 'open' && isPay() ? `<a class="btn pri" href="#bayar-vendor-v${b.vendor_id}">Bayar bill ini</a>` : ''}</div>
   <div class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
-  <div><h1 style="margin:0">Bill vendor</h1><div style="font-size:18px;font-weight:600">${esc(b.bill_no || '(tanpa no.)')}</div><span class="pill p-${b.status}">${PST[b.status]}</span>${b.from_qb ? ' <span class="pill p-void">dari QuickBooks</span>' : ''}</div>
+  <div><h1 style="margin:0">Bill vendor</h1><div style="font-size:18px;font-weight:600">${esc(b.bill_no || '(tanpa no.)')}</div><span class="pill p-${b.status}">${BST[b.status]}</span>${b.from_qb ? ' <span class="pill p-void">dari QuickBooks</span>' : ''}</div>
   <div><div class="muted">Vendor</div><b>${esc(b.vendor)}</b>${b.po_no ? `<div>PO: <a href="#po-${b.po_id}">${esc(b.po_no)}</a></div>` : ''}</div>
   <div><div>Tanggal: <b>${fdate(b.bill_date)}</b></div><div>Jatuh tempo: <b>${fdate(b.due_date)}</b></div></div></div>
   ${(lines || []).length ? `<div class="scroll" style="margin-top:16px"><table><thead><tr><th>Item / akun</th><th>Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody>
