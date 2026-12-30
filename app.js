@@ -1096,8 +1096,10 @@ function qbDocEdit(d, lines) {
     <label>Catatan<input id="qm" value="${esc(d.memo || '')}"></label>
     ${inv ? `<label>Tampilan tagihan<select id="qbm"><option value="">Biasa</option><option value="dp">DP (tagihan uang muka)</option><option value="pelunasan">Pelunasan (TOTAL − DP)</option></select></label>
     <div class="grid2" style="gap:8px"><label>DP nominal (Rp)<input id="qda" inputmode="numeric" value="${d.dp_amount ? rp(d.dp_amount) : ''}"></label><label>atau DP (%)<input id="qdp" inputmode="decimal" value="${d.dp_pct ? String(Number(d.dp_pct)).replace('.', ',') : ''}"></label></div>` : ''}</div>
-  ${inv ? '<p class="muted">Kolom <b>Tampil sebagai</b>: baris ONGKIR dan PPh 23 otomatis dipindah ke ringkasan bawah (bisa diubah). Hanya tampilan — total dokumen tidak berubah.</p>' : ''}
-  <div class="scroll" style="margin-top:12px"><table class="lines"><thead><tr><th style="min-width:180px">Item / SKU</th><th style="min-width:260px">Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th>${inv ? '<th class="num" title="Otomatis: Jumlah × 11/12 (kalau dokumen punya baris PPN). Tidak dicetak.">DPP Nilai Lain</th><th>Tampil sebagai</th>' : ''}<th></th></tr></thead><tbody id="ql"></tbody></table></div>
+  ${inv ? `<div class="grid2"><label>Ongkir (Rp) <small class="muted">— tampil di bawah TOTAL</small><input id="qship" inputmode="numeric" value="0"></label>
+    <div><label><span><input type="checkbox" id="qpph" style="min-height:auto"> PPh 23 otomatis (2% × baris bertanda <b>jasa</b>)</span></label><label>PPh 23 (Rp)<input id="qpphv" inputmode="numeric" value="0"></label></div></div>
+    <p class="muted">Baris ONGKIR / PPh dari QB otomatis masuk ke isian di atas. Kolom <b>Tampil sebagai</b> tetap bisa dipakai untuk baris lain. Hanya tampilan — pembukuan tidak berubah.</p>` : ''}
+  <div class="scroll" style="margin-top:12px"><table class="lines"><thead><tr><th style="min-width:180px">Item / SKU</th><th style="min-width:260px">Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th>${inv ? '<th title="Baris jasa — dasar PPh 23">Jasa</th><th class="num" title="Otomatis: Jumlah × 11/12 (kalau dokumen punya baris PPN). Tidak dicetak.">DPP Nilai Lain</th><th>Tampil sebagai</th>' : ''}<th></th></tr></thead><tbody id="ql"></tbody></table></div>
   <p><button type="button" id="qa">+ Baris</button></p><div class="tot" id="qt"></div>
   <p class="right"><button class="pri" id="qs">Simpan perubahan arsip</button></p></form>`;
   const tb = $('#ql');
@@ -1105,21 +1107,33 @@ function qbDocEdit(d, lines) {
   const calc = () => { let t = 0; const hp = inv && [...tb.rows].some(r => isPpnSku($('.s', r).value));
     [...tb.rows].forEach(r => { const q = $('.q', r).value.trim(), a = q === '' ? num($('.a', r).value) : r2(num(q.replace('.', ',')) * num($('.p', r).value)); if (q !== '') $('.a', r).value = rp(a); t += a;
       if (inv) $('.dn', r).textContent = hp && !isPpnSku($('.s', r).value) && $('.ro', r).value === 'item' ? rp(r2(a * 11 / 12)) : '-'; });
+    if (inv) { const jasa = [...tb.rows].filter(r => $('.sv', r).checked && $('.ro', r).value === 'item').reduce((x, r) => x + num($('.a', r).value), 0);
+      $('#qpphv').readOnly = $('#qpph').checked; if ($('#qpph').checked) $('#qpphv').value = rp(R0(jasa * 0.02));
+      t += num($('#qship').value) - num($('#qpphv').value); }
     newTot = r2(t); const df = r2(t - orig);
     $('#qt').innerHTML = `<div><span>Total awal (QB)</span><span class="num">${rp(orig)}</span></div><div class="g"><span>Total baru</span><span class="num">Rp ${rp(t)}</span></div>
       <div style="color:${Math.abs(df) < 0.01 ? 'var(--ok,#16a34a)' : 'var(--bad)'};font-weight:600"><span>Selisih</span><span class="num">${Math.abs(df) < 0.01 ? '0 ✓' : rp(df)}</span></div>`; };
   const add = (l = {}) => { const tr = document.createElement('tr');
-    tr.innerHTML = `<td><div class="ac"><input class="s" placeholder="ketik SKU / nama"></div></td><td><input class="ds"></td><td><input class="q num" inputmode="decimal" placeholder="—"></td><td><input class="p num" inputmode="numeric"></td><td><input class="a num" inputmode="numeric" title="Untuk baris tanpa qty (mis. PPN, jasa), isi jumlahnya langsung"></td>${inv ? '<td class="num dn muted">-</td><td><select class="ro"><option value="item">Barang / jasa</option><option value="ship">Ongkir</option><option value="pph">PPh 23</option></select></td>' : ''}<td><button type="button" class="danger rm">✕</button></td>`;
+    tr.innerHTML = `<td><div class="ac"><input class="s" placeholder="ketik SKU / nama"></div></td><td><input class="ds"></td><td><input class="q num" inputmode="decimal" placeholder="—"></td><td><input class="p num" inputmode="numeric"></td><td><input class="a num" inputmode="numeric" title="Untuk baris tanpa qty (mis. PPN, jasa), isi jumlahnya langsung"></td>${inv ? '<td class="c"><input type="checkbox" class="sv" style="min-height:auto"></td><td class="num dn muted">-</td><td><select class="ro"><option value="item">Barang / jasa</option><option value="ship">Ongkir</option><option value="pph">PPh 23</option></select></td>' : ''}<td><button type="button" class="danger rm">✕</button></td>`;
     tb.appendChild(tr);
     autocomplete($('.s', tr), items, x => ({ main: x.sku, sub: `${x.description || ''} · stok ${rp(x.qty_on_hand)} · harga ${rp(x.sales_price)}`, text: x.sku + ' ' + (x.description || '') }), x => {
       $('.s', tr).value = x.sku; if (!$('.ds', tr).value.trim()) $('.ds', tr).value = x.description || x.sku;
       if (!$('.q', tr).value.trim()) $('.q', tr).value = '1'; if (!num($('.p', tr).value) && x.sales_price > 0) $('.p', tr).value = rp(x.sales_price); calc(); $('.q', tr).focus(); });
     $('.s', tr).value = l.sku || ''; $('.ds', tr).value = l.descr || ''; $('.q', tr).value = l.qty != null ? String(Number(l.qty)).replace('.', ',') : '';
-    $('.p', tr).value = l.rate != null ? rp(l.rate) : ''; $('.a', tr).value = rp(l.amount || 0); if (inv) $('.ro', tr).value = qbRole(l); $('.rm', tr).onclick = () => { tr.remove(); calc(); }; tr.addEventListener('input', calc); };
-  lines.forEach(add); if (!lines.length) add(); calc(); if (inv) $('#qbm').value = d.bill_mode || '';
+    $('.p', tr).value = l.rate != null ? rp(l.rate) : ''; $('.a', tr).value = rp(l.amount || 0); if (inv) { $('.ro', tr).value = qbRole(l); $('.sv', tr).checked = !!l.is_service; } $('.rm', tr).onclick = () => { tr.remove(); calc(); }; tr.addEventListener('input', calc); };
+  let body = lines;
+  if (inv) { const sh = lines.filter(l => qbRole(l) === 'ship'), ph = lines.filter(l => qbRole(l) === 'pph'); body = lines.filter(l => qbRole(l) === 'item');
+    const shv = r2(sh.reduce((x, l) => x + Number(l.amount || 0), 0)), phv = r2(Math.abs(ph.reduce((x, l) => x + Number(l.amount || 0), 0)));
+    const jasa = body.filter(l => l.is_service).reduce((x, l) => x + Number(l.amount || 0), 0);
+    $('#qship').value = rp(shv); $('#qpphv').value = rp(phv); $('#qpph').checked = jasa > 0 && Math.abs(R0(jasa * 0.02) - phv) < 1;
+    ['qship', 'qpphv'].forEach(i => $('#' + i).addEventListener('input', calc)); $('#qpph').addEventListener('change', calc); }
+  body.forEach(add); if (!body.length) add(); calc(); if (inv) $('#qbm').value = d.bill_mode || '';
   $('#qa').onclick = () => add(); $('#bk').onclick = () => viewQbDoc(d.txn_id);
   $('#qf').addEventListener('submit', async e => { e.preventDefault();
-    const ls = [...tb.rows].map(r => { const q = $('.q', r).value.trim(); return { sku: $('.s', r).value.trim(), descr: $('.ds', r).value.trim(), qty: q === '' ? null : num(q.replace('.', ',')), rate: $('.p', r).value.trim() === '' ? null : num($('.p', r).value), amount: q === '' ? num($('.a', r).value) : null, role: inv ? $('.ro', r).value : null }; }).filter(l => l.sku || l.descr || l.amount);
+    const ls = [...tb.rows].map(r => { const q = $('.q', r).value.trim(); return { sku: $('.s', r).value.trim(), descr: $('.ds', r).value.trim(), qty: q === '' ? null : num(q.replace('.', ',')), rate: $('.p', r).value.trim() === '' ? null : num($('.p', r).value), amount: q === '' ? num($('.a', r).value) : null, role: inv ? $('.ro', r).value : null, is_service: inv ? $('.sv', r).checked : false }; }).filter(l => l.sku || l.descr || l.amount);
+    if (inv) { const sh = num($('#qship').value), ph = num($('#qpphv').value);
+      if (sh) ls.push({ sku: 'ONGKIR', descr: 'Ongkir', qty: null, rate: null, amount: sh, role: 'ship' });
+      if (ph) ls.push({ sku: 'PPH 23', descr: 'PPh 23', qty: null, rate: null, amount: -Math.abs(ph), role: 'pph' }); }
     if (!ls.length) return toast('Minimal 1 baris', 1);
     if (inv && $('#qbm').value && !(num($('#qda').value) > 0) && !(num($('#qdp').value.replace('.', ',')) > 0)) return toast('Isi DP nominal atau %', 1);
     if (Math.abs(newTot - orig) >= 0.01 && !confirm(`Total berubah dari Rp ${rp(orig)} menjadi Rp ${rp(newTot)} (selisih ${rp(newTot - orig)}).\nTotal di arsip seharusnya tetap sama dengan QuickBooks. Tetap simpan?`)) return;
