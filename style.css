@@ -74,3 +74,5 @@ nav a[hidden]{display:none!important}
 .tk .tk-lines tbody td.c{text-align:center}.tk .tk-lines tbody td.num{text-align:right}.tk .tk-lines tbody tr:last-child td{border-bottom:.75pt solid #000}
 .tk .tk-sum{display:flex;justify-content:flex-end;gap:18px;margin-top:4px;font-size:13px}.tk .tk-box{display:inline-block;border:.75pt solid #000;min-width:32mm;text-align:right;padding:0 4px;font-weight:400}
 .tk .tk-sig{display:flex;justify-content:space-between;padding:4px 8mm 0;font-size:13px}
+
+.exp,.exp *{color-scheme:light}.exp *:not([style*="ffff00"]){background-color:transparent!important}.exp *{color:#000!important}

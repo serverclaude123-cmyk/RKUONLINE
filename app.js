@@ -461,6 +461,11 @@ function invX(inv) {
   X.bill = X.mode === 'dp' ? X.dp : X.mode === 'pelunasan' ? X.total - X.dp : X.total; return X;
 }
 // invoice pindahan QB: baris ONGKIR / PPh 23 tampil di ringkasan, DP/pelunasan tampilan saja (total = total QB)
+// NIK / NPWP 16 digit -> 090.279.923.8-411.000 ; NPWP lama 15 digit -> 01.234.567.8-901.000
+const fmtTaxId = v => { const t = String(v || '').trim(), d = t.replace(/\D/g, '');
+  if (d.length === 16) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}.${d[9]}-${d.slice(10, 13)}.${d.slice(13)}`;
+  if (d.length === 15 && /^\d+$/.test(t.replace(/\s/g, ''))) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}.${d[8]}-${d.slice(9, 12)}.${d.slice(12)}`;
+  return t; };
 const UOMS = ['UNIT', 'PCS', 'ROLL', 'LOT', 'PKG', 'BTG', 'MTR'];
 const normUom = v => { const u = String(v || '').trim().toUpperCase(); return u === 'PC' ? 'PCS' : u; };
 const uomOpts = v => { const u = normUom(v); return (u && !UOMS.includes(u) ? [u, ...UOMS] : UOMS).map(x => `<option${x === u ? ' selected' : ''}>${x}</option>`).join(''); };
@@ -492,7 +497,7 @@ function fakturHtml(inv, c, lines, S) {
   return `<div class="fk">
   <div class="fk-top"><div><div class="fk-t">FAKTUR PENJUALAN</div>
     <table class="fk-cust">${[['Company Name', c?.name || ''], ['Address', c?.address && c.address !== c.name ? c.address : ''],
-      ...(c?.tax_id_type === 'nik' ? [['NIK', c.nik || ''], ['Nama (NIK)', c.nik_name || '']] : [['NPWP', c?.npwp || '']])]
+      ...(c?.tax_id_type === 'nik' ? [['NIK', fmtTaxId(c.nik)], ['Nama (NIK)', c.nik_name || '']] : [['NPWP', fmtTaxId(c?.npwp)]])]
       .map(([k, v]) => `<tr><td class="k">${k}</td><td class="cl">:</td><td style="white-space:pre-line">${esc(v)}</td></tr>`).join('')}</table></div>
     <div class="fk-co"><b>${esc(C.company.replace(/^PT /, 'PT. '))}</b><div style="white-space:pre-line">${esc(S.company_address || '')}</div></div></div>
   <table class="fk-grid"><thead><tr><th>No. Faktur</th><th>Tgl. Faktur</th><th>Due date</th><th>Pengirim</th><th>Syarat</th><th style="width:34%">No. PO</th></tr></thead>
@@ -562,7 +567,7 @@ async function viewInvoice(id) {
   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
     <div><h1 style="margin:0">INVOICE</h1><div style="font-size:18px;font-weight:600">${esc(inv.inv_no)}</div>
     <span class="pill p-${inv.status}">${{open:'Belum lunas',paid:'Lunas',void:'Batal'}[inv.status]}</span>${inv.from_qb ? ' <span class="pill p-void">dari QuickBooks</span>' : ''}</div>
-    <div><div class="muted">Kepada</div><b>${esc(c?.name)}</b><div style="white-space:pre-line">${esc(c?.address || '')}</div>${c?.tax_id_type === 'nik' ? (c.nik ? `<div>NIK ${esc(c.nik)}${c.nik_name ? ' a.n. ' + esc(c.nik_name) : ''}</div>` : '') : c?.npwp ? `<div>NPWP ${esc(c.npwp)}</div>` : ''}${c?.address_store ? `<div class="muted" style="white-space:pre-line">Toko: ${esc(c.address_store)}</div>` : ''}</div>
+    <div><div class="muted">Kepada</div><b>${esc(c?.name)}</b><div style="white-space:pre-line">${esc(c?.address || '')}</div>${c?.tax_id_type === 'nik' ? (c.nik ? `<div>NIK ${esc(fmtTaxId(c.nik))}${c.nik_name ? ' a.n. ' + esc(c.nik_name) : ''}</div>` : '') : c?.npwp ? `<div>NPWP ${esc(c.npwp)}</div>` : ''}${c?.address_store ? `<div class="muted" style="white-space:pre-line">Toko: ${esc(c.address_store)}</div>` : ''}</div>
     <div><div>Tanggal: <b>${fdate(inv.inv_date)}</b></div><div>Jatuh tempo: <b>${fdate(inv.due_date)}</b></div>${inv.po_customer ? `<div>PO: <b>${esc(inv.po_customer)}</b></div>` : ''}${inv.project_name ? `<div>Proyek: <b>${esc(inv.project_name)}</b></div>` : ''}${inv.sales_name ? `<div>Sales: <b>${esc(inv.sales_name)}</b></div>` : ''}</div>
   </div>
   <div class="scroll" style="margin-top:16px"><table><thead><tr><th>#</th><th>Item</th><th>Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th>${dnOn ? '<th class="num" title="Jumlah × 11/12, tidak dicetak">DPP Nilai Lain</th>' : ''}</tr></thead><tbody>
@@ -586,7 +591,7 @@ async function viewInvoice(id) {
   </div>`;
   $('#pfmt').value = inv.print_format || 'pt';
   $('#expf').onchange = async e => { const f = e.target.value; e.target.value = ''; if (!f) return;
-    await exportDoc(f, fakturNo(inv.inv_no) + ' ' + (c?.name || ''), f === 'xlsx' ? invXlsRows(inv, c, lines || [], invXL(inv, lines || []), inv.print_hide) : null); };
+    await exportDoc(f, fakturNo(inv.inv_no) + ' ' + (c?.name || ''), f === 'xlsx' ? { D: invDocData(inv, c, lines || [], invXL(inv, lines || []), inv.print_hide), S } : null); };
   if (canDisp) { $('#qdm').value = inv.disp_mode || ''; app.querySelectorAll('.qro').forEach(sl => sl.value = qbLineRole(lines.find(l => l.id === +sl.dataset.id)));
     $('#qds').onclick = async () => { const m = $('#qdm').value, da = num($('#qda').value), dpc = num($('#qdp').value.replace('.', ','));
       if (m && !(da > 0) && !(dpc > 0)) return toast('Isi DP nominal atau %', 1);
@@ -1146,7 +1151,7 @@ async function viewQbDoc(txnId) {
     const pl = (lines || []).map(l => ({ description: l.descr || l.sku || '', qty: l.qty != null ? l.qty : 1, price: l.qty != null ? (l.rate ?? l.amount) : l.amount, amount: l.amount,
       disc_pct: l.disc_pct, is_note: l.is_note, note_hidden: l.note_hidden, uom: l.uom, item: l.sku ? { sku: l.sku } : null, disp_role: l.role }));
     const fmt = localStorage.getItem('arsipFmt') === 'toko' ? 'toko' : 'pt';
-    P = { pi, pl, c, html: fmt === 'toko' ? tokoHtml(pi, c, pl) : fakturHtml(pi, c, pl, S), fmt };
+    P = { pi, pl, c, S, html: fmt === 'toko' ? tokoHtml(pi, c, pl) : fakturHtml(pi, c, pl, S), fmt };
   }
   app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button><button onclick="window.print()">Cetak</button>${canEd ? '<button id="qed">✎ Edit dokumen arsip</button>' : ''}
   ${inv ? `<label style="flex-direction:row;align-items:center;gap:6px">Format cetak <select id="pfmt"><option value="pt">PT (Faktur Penjualan, A4)</option><option value="toko">Toko (nota, ½ halaman A4)</option></select></label>${exportSel()}` : ''}</div>
@@ -1167,7 +1172,7 @@ async function viewQbDoc(txnId) {
   if (inv) {
     $('#pfmt').value = P.fmt; $('#pfmt').onchange = () => { localStorage.setItem('arsipFmt', $('#pfmt').value); viewQbDoc(txnId); };
     $('#expf').onchange = async e => { const f = e.target.value; e.target.value = ''; if (!f) return;
-      await exportDoc(f, fakturNo(d.doc_no) + ' ' + (d.contact_name || ''), f === 'xlsx' ? invXlsRows(P.pi, P.c, P.pl, invXL(P.pi, P.pl), []) : null); };
+      await exportDoc(f, fakturNo(d.doc_no) + ' ' + (d.contact_name || ''), f === 'xlsx' ? { D: invDocData(P.pi, P.c, P.pl, invXL(P.pi, P.pl), []), S: P.S } : null); };
   }
 }
 function qbDocEdit(d, lines) {
@@ -1458,38 +1463,82 @@ const fnum = n => Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits
 // ---------- export invoice: PDF / Excel / JPG (sama dengan tampilan cetak) ----------
 const loadJs = (() => { const c = {}; return src => c[src] || (c[src] = new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = src; sc.onload = ok; sc.onerror = () => { delete c[src]; no(new Error('gagal memuat pustaka export (cek koneksi)')); }; document.head.appendChild(sc); })); })();
 const idNum = t => { const v = String(t || '').replace(/[^\d,-]/g, '').replace(',', '.'); return v === '' || v === '-' ? '' : Number(v); };
-function invXlsRows(inv, c, lines, X, hide) {
-  const days = Math.round((new Date(inv.due_date) - new Date(inv.inv_date)) / 864e5), tax = c?.tax_id_type === 'nik';
-  const R = [['FAKTUR PENJUALAN'], [], ['Company Name', c?.name || inv.customer || ''], ['Address', c?.address && c.address !== c.name ? c.address : ''],
-    ...(tax ? [['NIK', c.nik || ''], ['Nama (NIK)', c.nik_name || '']] : [['NPWP', c?.npwp || '']]), [],
-    ['No. Faktur', fakturNo(inv.inv_no)], ['Tgl. Faktur', fdate(inv.inv_date)], ['Due date', fdate(inv.due_date)], ['Pengirim', inv.shipper || ''],
-    ['Syarat', inv.terms_text || (days <= 0 ? 'CBD' : `${days} hari`)], ['No. PO', inv.po_customer || ''], [],
-    ['No', 'Deskripsi', 'Qty', 'Satuan', 'Harga Satuan', '% Diskon', 'Harga Netto', 'Jumlah']];
-  let no = 0;
+function invDocData(inv, c, lines, X, hide) {
+  const days = Math.round((new Date(inv.due_date) - new Date(inv.inv_date)) / 864e5), nik = c?.tax_id_type === 'nik';
+  const cust = [['Company Name', c?.name || inv.customer || ''], ['Address', c?.address && c.address !== c.name ? c.address : ''],
+    ...(nik ? [['NIK', fmtTaxId(c.nik)], ['Nama (NIK)', c.nik_name || '']] : [['NPWP', fmtTaxId(c?.npwp)]])];
+  const info = [fakturNo(inv.inv_no), fdShort(inv.inv_date), fdShort(inv.due_date), inv.shipper || '', inv.terms_text || (days <= 0 ? 'CBD' : `${days} hari`), inv.po_customer || ''];
+  const rows = []; let no = 0;
   for (const l of lines.filter(l => !l.is_component && (l.is_note ? !l.note_hidden : invRows(inv, [l]).length))) {
-    if (l.is_note) { R.push(['', l.description]); continue; }
-    const dp = Number(l.disc_pct || 0); R.push([++no, l.description, Number(l.qty), uomOf(l), Number(l.price), dp || '', r2(l.price * (1 - dp / 100)), Number(l.amount)]);
+    if (l.is_note) { rows.push({ note: l.description }); continue; }
+    const dp = Number(l.disc_pct || 0); rows.push({ no: ++no, desc: l.description, qty: Number(l.qty), uom: uomOf(l), price: Number(l.price), disc: dp, net: r2(l.price * (1 - dp / 100)), amt: Number(l.amount) });
   }
-  R.push([]);
-  const box = document.createElement('div'); box.innerHTML = invTotRows(X, hide || []);
+  const box = document.createElement('div'); box.innerHTML = invTotRows(X, hide || []); const tots = [];
   [...box.children].filter(e => !e.classList.contains('no-print')).forEach(e => { const sp = e.querySelectorAll(':scope > span'); if (sp.length < 2) return;
-    const k = sp[0].cloneNode(true); k.querySelectorAll('small').forEach(x => x.remove()); R.push(['', '', '', '', '', '', k.textContent.trim(), idNum(sp[1].textContent)]); });
-  return R;
+    const k = sp[0].cloneNode(true); k.querySelectorAll('small').forEach(x => x.remove()); const st = e.getAttribute('style') || '';
+    tots.push({ k: k.textContent.trim(), v: idNum(sp[1].textContent), hl: /ffff00/i.test(st), b: /700/.test(st) || /^TOTAL/.test(k.textContent.trim()) }); });
+  return { cust, info, rows, tots };
 }
-async function exportDoc(fmt, name, xlsRows) {
+async function invXlsx(D, S, name) {
+  await loadJs('lib/exceljs.min.js');
+  const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Faktur', { pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+    margins: { left: 0.45, right: 0.45, top: 0.4, bottom: 0.4, header: 0, footer: 0 }, horizontalCentered: true } });
+  ws.columns = [5, 14, 2, 30, 6, 7, 15, 8, 16, 17].map(w => ({ width: w }));
+  const F = (o = {}) => ({ name: 'Arial', size: 9, ...o }), thin = { style: 'thin', color: { argb: 'FF000000' } }, NUM = '#,##0.00';
+  const cellAt = (r, col) => ws.getCell(r, col);
+  const put = (r, c1, c2, v, o = {}) => { if (c2 > c1) ws.mergeCells(r, c1, r, c2); const x = cellAt(r, c1); x.value = v; x.font = F(o.font); x.alignment = { vertical: 'top', wrapText: !!o.wrap, horizontal: o.h || 'left' }; if (o.fmt) x.numFmt = o.fmt; if (o.fill) x.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: o.fill } }; return x; };
+  const box = (r1, c1, r2, c2, sides = 'all') => { for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) { const b = { ...(cellAt(r, c).border || {}) };
+    if (sides === 'all' || sides.includes('l')) if (c === c1) b.left = thin; if (sides === 'all' || sides.includes('r')) if (c === c2) b.right = thin;
+    if (sides === 'all' || sides.includes('t')) if (r === r1) b.top = thin; if (sides === 'all' || sides.includes('b')) if (r === r2) b.bottom = thin; cellAt(r, c).border = b; } };
+  // judul + perusahaan
+  put(1, 1, 5, 'FAKTUR PENJUALAN', { font: { size: 14, bold: true } }); ws.getRow(1).height = 22;
+  put(1, 7, 10, C.company.replace(/^PT /, 'PT. '), { font: { size: 12, bold: true } });
+  String(S.company_address || '').split('\n').forEach((t, i) => put(2 + i, 7, 10, t, { font: { bold: true } }));
+  // customer
+  let r = 6; D.cust.forEach(([k, v]) => { put(r, 1, 2, k, { font: { bold: true } }); put(r, 3, 3, ':', { font: { bold: true } });
+    put(r, 4, 6, v, { font: { bold: true }, wrap: true }); const ln = Math.max(1, Math.ceil(String(v).length / 52) + (String(v).match(/\n/g) || []).length); ws.getRow(r).height = 12.5 * ln; r++; });
+  // info grid
+  r++; const G = [[1, 2], [3, 4], [5, 6], [7, 7], [8, 8], [9, 10]], GH = ['No. Faktur', 'Tgl. Faktur', 'Due date', 'Pengirim', 'Syarat', 'No. PO'];
+  G.forEach(([a, b], i) => { put(r, a, b, GH[i], { font: { bold: true }, h: 'center' }); box(r, a, r, b); put(r + 1, a, b, D.info[i], { h: 'center' }); box(r + 1, a, r + 1, b); });
+  r += 2;
+  // tabel barang
+  const H = [[1, 1, 'No.'], [2, 4, 'Deskripsi Barang'], [5, 6, 'Qty'], [7, 7, 'Harga Satuan'], [8, 8, '% Diskon'], [9, 9, 'Harga Netto'], [10, 10, 'Jumlah']];
+  H.forEach(([a, b, t]) => { put(r, a, b, t, { font: { bold: true }, h: 'center' }); box(r, a, r, b); }); r++;
+  const top = r, minRows = Math.max(30, 0);
+  D.rows.forEach(x => {
+    if (x.note) { put(r, 2, 4, x.note, { font: { italic: true }, wrap: true }); r++; return; }
+    put(r, 1, 1, x.no, { h: 'center' }); put(r, 2, 4, x.desc, { wrap: true }); put(r, 5, 5, x.qty, { h: 'right' }); put(r, 6, 6, x.uom, { h: 'center' });
+    put(r, 7, 7, x.price, { h: 'right', fmt: NUM }); put(r, 8, 8, x.disc ? x.disc / 100 : '-', { h: 'center', fmt: x.disc ? '0.##%' : undefined });
+    put(r, 9, 9, x.net, { h: 'right', fmt: NUM }); put(r, 10, 10, x.amt, { h: 'right', fmt: NUM });
+    if (String(x.desc).length > 46) ws.getRow(r).height = 12.5 * Math.ceil(String(x.desc).length / 46); r++; });
+  while (r - top < minRows) r++;
+  [[1, 1], [2, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9], [10, 10]].forEach(([a, b]) => box(top, a, r - 1, b, a === 5 ? 'ltb' : a === 6 ? 'rtb' : 'all'));
+  // catatan + ringkasan
+  r++; const t0 = r; put(r, 1, 6, S.invoice_footer_note || '', { wrap: true });
+  D.tots.forEach(t => { const o = { font: { bold: t.b }, fill: t.hl ? 'FFFFFF00' : undefined }; put(r, 8, 9, t.k, o); put(r, 10, 10, t.v, { ...o, h: 'right', fmt: NUM }); r++; });
+  if (D.tots.some(t => /^TOTAL$/.test(t.k))) { const i = D.tots.findIndex(t => /^TOTAL$/.test(t.k)); for (let c = 8; c <= 10; c++) cellAt(t0 + i, c).border = { top: thin }; }
+  // tanda tangan + bank
+  r += 2; put(r, 5, 7, 'Diterima dalam keadaan baik', { h: 'center' }); put(r, 9, 10, 'Authorized Signature', { h: 'center' });
+  const bankR = r + 4, bank = String(S.invoice_bank_note || '').split('\n');
+  bank.forEach((t, i) => put(bankR + i, 1, 4, t)); if (bank.length && bank[0]) box(bankR, 1, bankR + bank.length - 1, 4);
+  const sig = bankR + Math.max(bank.length, 4) - 2;
+  for (const [a, b] of [[5, 7], [9, 10]]) for (let c = a; c <= b; c++) cellAt(sig, c).border = { bottom: { style: 'dotted', color: { argb: 'FF000000' } } };
+  put(sig + 1, 5, 7, 'Nama & cap perusahaan', { h: 'center' });
+  ws.pageSetup.printArea = `A1:J${sig + 1}`;
+  const buf = await wb.xlsx.writeBuffer(), a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); a.download = name + '.xlsx'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+async function exportDoc(fmt, name, X) {
   name = String(name || 'invoice').replace(/[^A-Za-z0-9 ._-]+/g, '-');
   try {
-    if (fmt === 'xlsx') {
-      await loadJs('lib/xlsx.full.min.js');
-      const ws = XLSX.utils.aoa_to_sheet(xlsRows); ws['!cols'] = [{ wch: 14 }, { wch: 46 }, { wch: 9 }, { wch: 8 }, { wch: 16 }, { wch: 9 }, { wch: 20 }, { wch: 18 }];
-      Object.keys(ws).forEach(k => { if (k[0] !== '!' && typeof ws[k].v === 'number' && /^[EGH]/.test(k)) ws[k].z = '#,##0.00'; });
-      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Invoice'); XLSX.writeFile(wb, name + '.xlsx'); return;
-    }
+    if (fmt === 'xlsx') return await invXlsx(X.D, X.S, name);
     toast('Menyiapkan ' + fmt.toUpperCase() + '…');
     await loadJs('lib/html2canvas.min.js');
-    const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;background:#fff;color:#000';
+    const box = document.createElement('div'); box.className = 'exp'; box.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;background:#fff;color:#000;color-scheme:light';
     box.innerHTML = document.querySelector('.print-only').innerHTML; box.querySelectorAll('.no-print').forEach(e => e.remove()); box.querySelectorAll('.fk,.tk').forEach(e => e.style.padding = '10mm 12mm 8mm'); document.body.appendChild(box);
-    let cv; try { cv = await html2canvas(box, { scale: 2, backgroundColor: '#ffffff' }); } finally { box.remove(); }
+    let cv0; try { cv0 = await html2canvas(box, { scale: 2, backgroundColor: '#ffffff' }); } finally { box.remove(); }
+    const cv = document.createElement('canvas'); cv.width = cv0.width; cv.height = Math.max(cv0.height, Math.round(cv0.width * 297 / 210));   // kertas A4
+    const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(cv0, 0, 0);
     if (fmt === 'jpg') { const a = document.createElement('a'); a.href = cv.toDataURL('image/jpeg', 0.92); a.download = name + '.jpg'; a.click(); return; }
     await loadJs('lib/jspdf.umd.min.js');
     const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' }), h = 210 * cv.height / cv.width, img = cv.toDataURL('image/jpeg', 0.95);
