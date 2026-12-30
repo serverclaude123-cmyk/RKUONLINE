@@ -1156,8 +1156,11 @@ async function viewQbDoc(txnId) {
     sb.from('qb_doc_line').select('*').eq('txn_id', txnId).order('line_no')]);
   if (error) return toast(errMsg(error), 1);
   const inv = d.kind === 'invoice';
+  // PO yang di QB masih "open" tapi semua barangnya sudah dibill → tampil Selesai
+  let autoClosed = false;
+  if (d.kind === 'po' && d.status === 'open') { const { data: fb } = await sb.rpc('archive_po_fully_billed', { p_txn: txnId }); if (fb === true) { d.status = 'closed'; autoClosed = true; } }
   const TITLE = { invoice: 'INVOICE', po: 'PURCHASE ORDER', bill: 'BILL VENDOR', adj: 'PENYESUAIAN STOK' };
-  const st = inv || d.kind === 'bill' ? { paid: 'Lunas', open: 'Belum lunas' } : { closed: 'Selesai', open: 'Terbuka' };
+  const st = inv || d.kind === 'bill' ? { paid: 'Lunas', open: 'Belum lunas' } : { closed: 'Selesai', open: 'Menunggu barang' };
   const canEd = (inv && can('sales', 'finance')) || (d.kind === 'po' && can('purchasing', 'finance'));
   const aDn = inv && (d.with_ppn || (lines || []).some(l => isPpnSku(l.sku)));
   // invoice arsip: cetak & export memakai format faktur yang sama dengan invoice biasa
@@ -1180,7 +1183,7 @@ async function viewQbDoc(txnId) {
   ${d.edited_at ? `<p class="muted no-print">Sudah diedit ${d.edit_count}× (terakhir ${new Date(d.edited_at).toLocaleString('id-ID')}). Versi asli QuickBooks tetap tersimpan.</p>` : ''}
   <div class="card${inv ? ' no-print' : ''}"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
     <div><h1 style="margin:0">${TITLE[d.kind] || d.kind}</h1><div style="font-size:18px;font-weight:600">${esc(d.doc_no || '(tanpa no.)')}</div>
-    <span class="pill p-${d.status === 'open' ? 'open' : 'paid'}">${st[d.status] || d.status}</span> <span class="pill p-void">arsip QuickBooks</span></div>
+    <span class="pill p-${d.status === 'open' ? 'open' : 'paid'}">${st[d.status] || d.status}</span> <span class="pill p-void">arsip QuickBooks</span>${autoClosed ? '<div class="muted" style="font-size:12px;margin-top:4px">Di QB PO ini masih terbuka, tapi semua barangnya sudah dibill vendor → dianggap selesai.</div>' : ''}</div>
     <div><div class="muted">${inv ? 'Customer' : 'Vendor'}</div><b>${esc(d.contact_name || '')}</b></div>
     <div><div>Tanggal: <b>${fdate(d.doc_date)}</b></div>${d.due_date ? `<div>${inv ? 'Jatuh tempo' : 'Dikirim'}: <b>${fdate(d.due_date)}</b></div>` : ''}${d.ref2 ? `<div>PO: <b>${esc(d.ref2)}</b></div>` : ''}${d.project_name ? `<div>Proyek: <b>${esc(d.project_name)}</b></div>` : ''}${d.sales_name ? `<div>Sales: <b>${esc(d.sales_name)}</b></div>` : ''}${d.shipper ? `<div>Pengirim: <b>${esc(d.shipper)}</b></div>` : ''}${d.terms_text ? `<div>Syarat: <b>${esc(d.terms_text)}</b></div>` : ''}</div></div>
   <div class="scroll" style="margin-top:16px"><table><thead><tr><th>#</th><th>Item</th><th>Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th>${aDn ? '<th class="num no-print" title="Jumlah × 11/12, tidak dicetak">DPP Nilai Lain</th>' : ''}</tr></thead><tbody>
