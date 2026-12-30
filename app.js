@@ -142,7 +142,8 @@ async function viewInvoices(customerId) {
 }
 
 // ---------------- invoice baru ----------------
-async function viewNewInvoice(editId, fromPo) {
+async function viewNewInvoice(editId, fromPo, arch) {
+  if (!arch) document.getElementById('archcss')?.remove();
   if (!can('sales', 'finance')) { app.innerHTML = '<p class="pad">Peran Anda tidak bisa membuat invoice.</p>'; return; }
   const d0 = today();
   app.innerHTML = `<h1 id="ttl">Invoice baru</h1><form id="f" class="card" autocomplete="off">
@@ -173,7 +174,7 @@ async function viewNewInvoice(editId, fromPo) {
     <div class="tot" id="tot"></div></div>
   <p class="right"><button class="pri" id="save">Simpan invoice</button></p></form>
   <div id="dlg"></div>`;
-  const tb = $('#ln'); let poTotal = null;
+  const tb = $('#ln'); let poTotal = null, archOrig = null, lastGrand = 0;
   const addComp = (tr, c = {}) => {
     const cr = document.createElement('tr');
     cr.innerHTML = `<td><div class="ac"><input class="cit" placeholder="SKU stok"></div></td><td><input class="cds" placeholder="deskripsi"></td><td><input class="cq num" inputmode="decimal" style="width:80px" value="${c.qty != null ? String(Number(c.qty)).replace('.', ',') : 1}"></td><td class="muted cst"></td><td><button type="button" class="danger crm" aria-label="hapus komponen">✕</button></td>`;
@@ -220,7 +221,7 @@ async function viewNewInvoice(editId, fromPo) {
   const calc = () => {
     const lamt = r => r2(num($('.q', r).value.replace('.', ',')) * num($('.p', r).value) * (1 - Math.min(100, Math.max(0, num($('.dc', r).value.replace('.', ',')))) / 100));
     const qbHasPpn = tb.dataset.qb && [...tb.querySelectorAll(':scope > tr.ln .it')].some(x => isPpnSku(x.value));
-    let sub = 0, tax = 0; [...tb.querySelectorAll(':scope > tr.ln')].forEach(r => { const a = lamt(r); $('.am', r).textContent = rp(a); $('.dn', r).textContent = (tb.dataset.qb ? qbHasPpn && !isPpnSku($('.it', r).value) && qbRole({ sku: $('.it', r).value, descr: $('.ds', r).value }) === 'item' : $('#ppn').checked) && !$('.np', r).checked ? rp(r2(a * 11 / 12)) : '-'; sub += a; if (!$('.np', r).checked) tax += a; });
+    let sub = 0, tax = 0; [...tb.querySelectorAll(':scope > tr.ln')].forEach(r => { const a = lamt(r); $('.am', r).textContent = rp(a); $('.dn', r).textContent = (tb.dataset.qb && !$('#ppn').checked ? qbHasPpn && !isPpnSku($('.it', r).value) && qbRole({ sku: $('.it', r).value, descr: $('.ds', r).value }) === 'item' : $('#ppn').checked) && !$('.np', r).checked ? rp(r2(a * 11 / 12)) : '-'; sub += a; if (!$('.np', r).checked) tax += a; });
     let jasa = 0; [...tb.querySelectorAll(':scope > tr.ln')].forEach(r => { if ($('.sv', r).checked) jasa += lamt(r); });
     const disc = num($('#disc').value), T = invTotals(sub, tax, disc, $('#ppn').checked), mode = $('#mode').value;
     const QB = !!tb.dataset.qb, dpA = num($('#dpa').value), dpP = num($('#dpp').value.replace('.', ','));
@@ -234,8 +235,32 @@ async function viewNewInvoice(editId, fromPo) {
       + invTotRows({ ...T, ...B, mode, qb: QB && !$('#ppn').checked, dpPct: (mode === 'dp' || QB) && !dpA ? dpP : (dsel?.dataset.pct ? +dsel.dataset.pct : null) })
       + (jasa && $('#pph').checked ? `<div class="muted"><span>dasar PPh 23 (jasa)</span><span class="num">${rp(jasa)}</span></div>` : '')
       + `<div class="g"><span>Ditagih</span><span class="num">Rp ${rp(B.grand)}</span></div>`;
+    lastGrand = r2(B.grand);
+    if (archOrig != null) { const df = r2(lastGrand - archOrig); $('#tot').insertAdjacentHTML('beforeend', `<div class="muted"><span>Total awal (QB)</span><span class="num">${rp(archOrig)}</span></div>
+      <div style="color:${Math.abs(df) < 0.01 ? 'var(--ok,#16a34a)' : 'var(--bad)'};font-weight:600"><span>Selisih</span><span class="num">${Math.abs(df) < 0.01 ? '0 ✓' : rp(df)}</span></div>`); }
   };
-  if (editId) {
+  if (arch) {
+    const [{ data: d, error }, { data: ls }] = await Promise.all([sb.from('qb_doc').select('*').eq('txn_id', arch).single(), sb.from('qb_doc_line').select('*').eq('txn_id', arch).order('line_no')]);
+    if (error) return toast(errMsg(error), 1);
+    if (d.kind !== 'invoice') { location.hash = '#qb-' + encodeURIComponent(arch); return; }
+    archOrig = Number(d.total); tb.dataset.qb = '1';
+    $('#ttl').textContent = 'Edit arsip ' + (d.doc_no || '');
+    $('#ttl').insertAdjacentHTML('afterend', `<p class="card" style="background:#fffbe6">Dokumen <b>arsip QuickBooks</b> (${d.status === 'paid' ? 'lunas' : 'terbuka'}). Hanya merapikan isi dokumen untuk cetak / catatan — <b>pembukuan, piutang dan stok tidak berubah</b>. Versi asli QB tersimpan otomatis. Usahakan <b>Selisih = 0</b> supaya total tetap sama dengan QuickBooks.</p>`);
+    if (!document.getElementById('archcss')) document.head.insertAdjacentHTML('beforeend', '<style id="archcss">#ln .cb{display:none}</style>');
+    const its = await items(), bySku = new Map(its.map(x => [String(x.sku).toUpperCase(), x]));
+    const cs = await customers(), c = cs.find(x => x.name.trim().toLowerCase() === String(d.contact_name || '').trim().toLowerCase());
+    $('#invno').value = d.doc_no || ''; $('#invno').disabled = true; $('#cust').value = d.contact_name || ''; if (c) $('#cust').dataset.id = c.id;
+    $('#d').value = d.doc_date; $('#terms').value = d.due_date ? Math.max(0, r2((new Date(d.due_date) - new Date(d.doc_date)) / 864e5)) : 0;
+    $('#po').value = d.ref2 || ''; $('#memo').value = d.memo || ''; $('#shp').value = d.shipper || ''; $('#tt').value = d.terms_text || ''; $('#proj').value = d.project_name || ''; $('#sales').value = d.sales_name || '';
+    $('#disc').value = rp(d.discount || 0); $('#ppn').checked = !!d.with_ppn; $('#pph').checked = !!d.pph23_on; $('#ship').value = rp(d.shipping || 0);
+    $('#mode').value = d.bill_mode || 'full'; if (d.dp_amount) { $('#dpa').value = rp(d.dp_amount); $('#dpp').value = ''; } else if (d.dp_pct) $('#dpp').value = String(Number(d.dp_pct)).replace('.', ',');
+    $('#mode').closest('label').insertAdjacentHTML('afterend', '<p class="muted" style="font-size:13px">Arsip QB: semua isian di sini hanya tampilan dokumen.</p>');
+    (ls || []).forEach(l => { if (l.is_note) return addNote({ description: l.descr, note_hidden: l.note_hidden });
+      const it = l.sku ? bySku.get(String(l.sku).toUpperCase()) : null;
+      addLine({ item_id: it?.id, sku: l.sku, description: l.descr || l.sku || '', qty: l.qty != null ? l.qty : 1, price: l.qty != null ? (l.rate ?? 0) : l.amount, disc_pct: l.disc_pct, no_ppn: l.no_ppn, is_service: l.is_service });
+      const tr = [...tb.querySelectorAll(':scope > tr.ln')].pop(); if (!it && l.sku) $('.it', tr).value = l.sku; });
+    $('#save').textContent = 'Simpan perubahan arsip';
+  } else if (editId) {
     const [{ data: inv, error }, { data: ls }] = await Promise.all([sb.from('sales_invoice').select('*').eq('id', editId).single(),
       sb.from('sales_invoice_line').select('id,parent_id,is_component,is_note,note_hidden,is_service,disc_pct,item_id,description,qty,price,no_ppn,item:item_id(sku)').eq('invoice_id', editId).order('id')]);
     if (error) return toast(errMsg(error), 1);
@@ -301,8 +326,27 @@ async function viewNewInvoice(editId, fromPo) {
     $('#ppn').checked = Number(h.ppn_rate) > 0; $('#disc').value = rp(h.discount); $('#pph').checked = !!h.pph23_on;
     if (!$('#proj').value) $('#proj').value = h.project_name || ''; if (!$('#po').value) $('#po').value = h.po_customer || ''; calc(); toast('Baris disalin dari invoice DP'); };
   if (tb.dataset.pend) loadDp(+tb.dataset.pend); else calc();
+  const saveArch = async () => {
+    const mode = $('#mode').value, dpA = num($('#dpa').value), dpP = num($('#dpp').value.replace('.', ','));
+    if (mode !== 'full' && !(dpA > 0) && !(dpP > 0)) return toast('Isi DP (%) atau nominal DP', 1);
+    const ls = [];
+    for (const r of tb.querySelectorAll(':scope > tr.ln, :scope > tr.nt')) {
+      if (r.classList.contains('nt')) { const t = $('.nd', r).value.trim(); if (t) ls.push({ is_note: true, descr: t, note_hidden: $('.nh', r).checked }); continue; }
+      const l = { sku: $('.it', r).value.trim(), descr: $('.ds', r).value.trim(), qty: num($('.q', r).value.replace('.', ',')), rate: num($('.p', r).value), disc_pct: num($('.dc', r).value.replace('.', ',')) || 0, no_ppn: $('.np', r).checked, is_service: $('.sv', r).checked, role: 'item' };
+      if (!l.sku && !l.descr) continue; if (!(l.qty > 0)) return toast('Qty harus lebih dari 0', 1); ls.push(l);
+    }
+    if (!ls.some(l => !l.is_note)) return toast('Isi minimal satu baris barang/jasa', 1);
+    if (Math.abs(lastGrand - archOrig) >= 0.01 && !confirm(`Total berubah dari Rp ${rp(archOrig)} menjadi Rp ${rp(lastGrand)} (selisih ${rp(lastGrand - archOrig)}).\nTotal arsip seharusnya sama dengan QuickBooks. Tetap simpan?`)) return;
+    const d = $('#d').value; $('#save').disabled = true;
+    const { error } = await sb.rpc('update_qb_archive_doc', { p_txn_id: arch, p_lines: ls, p_head: { form: true, contact_name: $('#cust').value.trim(), doc_date: d, due_date: addDays(d, +$('#terms').value || 0),
+      ref2: $('#po').value.trim(), memo: $('#memo').value.trim(), shipper: $('#shp').value.trim(), terms_text: $('#tt').value.trim(), project_name: $('#proj').value.trim(), sales_name: $('#sales').value.trim(),
+      discount: num($('#disc').value), with_ppn: $('#ppn').checked, shipping: num($('#ship').value), pph23_on: $('#pph').checked,
+      bill_mode: mode === 'full' ? '' : mode, dp_amount: mode !== 'full' && dpA > 0 ? dpA : '', dp_pct: mode !== 'full' && !(dpA > 0) ? dpP : '' } });
+    $('#save').disabled = false; if (error) return toast('Gagal: ' + errMsg(error), 1);
+    document.getElementById('archcss')?.remove(); toast('Dokumen arsip diperbarui'); location.hash = '#qb-' + encodeURIComponent(arch); };
   $('#f').addEventListener('submit', async e => {
     e.preventDefault();
+    if (arch) return saveArch();
     const cid = +$('#cust').dataset.id; if (!cid) return toast('Pilih customer dari daftar — kalau belum ada, klik "+ Customer baru"', 1);
     const mode = $('#mode').value;
     const QB = !!tb.dataset.qb;
@@ -1045,6 +1089,10 @@ async function viewPayVendor(vendorId) {
 // arsip QB: baris item ONGKIR / PPh 23 dikenali otomatis (bisa dikoreksi), DP/pelunasan diisi manual — hanya tampilan
 const qbRole = l => l.role || (/ongkir|ongkos kirim|biaya kirim/i.test((l.sku || '') + ' ' + (l.descr || '')) ? 'ship' : /pph/i.test((l.sku || '') + ' ' + (l.descr || '')) ? 'pph' : 'item');
 function qbTotRows(d, lines) {
+  if (d.subtotal != null) {   // disimpan lewat form invoice
+    const inv = { ...d, disp_mode: d.bill_mode, disp_dp_amount: d.dp_amount, disp_dp_pct: d.dp_pct };
+    return invTotRows(qbInvX(inv, lines.map(l => ({ amount: l.amount, item: { sku: l.sku }, description: l.descr, disp_role: l.role, is_note: l.is_note }))));
+  }
   const sum = r => lines.filter(l => qbRole(l) === r).reduce((t, l) => t + Number(l.amount || 0), 0);
   const items = r2(sum('item')), ship = r2(sum('ship')), pph = r2(Math.abs(sum('pph'))), grand = Number(d.total);
   const hl = 'background:#ffff00;-webkit-print-color-adjust:exact;print-color-adjust:exact;font-weight:700';
@@ -1067,21 +1115,21 @@ async function viewQbDoc(txnId) {
   const TITLE = { invoice: 'INVOICE', po: 'PURCHASE ORDER', bill: 'BILL VENDOR', adj: 'PENYESUAIAN STOK' };
   const st = inv || d.kind === 'bill' ? { paid: 'Lunas', open: 'Belum lunas' } : { closed: 'Selesai', open: 'Terbuka' };
   const canEd = (inv && can('sales', 'finance')) || (d.kind === 'po' && can('purchasing', 'finance'));
-  const aDn = inv && (lines || []).some(l => isPpnSku(l.sku));
+  const aDn = inv && (d.with_ppn || (lines || []).some(l => isPpnSku(l.sku)));
   app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button><button onclick="window.print()">Cetak</button>${canEd ? '<button id="qed">✎ Edit dokumen arsip</button>' : ''}</div>
   ${d.edited_at ? `<p class="muted no-print">Sudah diedit ${d.edit_count}× (terakhir ${new Date(d.edited_at).toLocaleString('id-ID')}). Versi asli QuickBooks tetap tersimpan.</p>` : ''}
   <div class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
     <div><h1 style="margin:0">${TITLE[d.kind] || d.kind}</h1><div style="font-size:18px;font-weight:600">${esc(d.doc_no || '(tanpa no.)')}</div>
     <span class="pill p-${d.status === 'open' ? 'open' : 'paid'}">${st[d.status] || d.status}</span> <span class="pill p-void">arsip QuickBooks</span></div>
     <div><div class="muted">${inv ? 'Customer' : 'Vendor'}</div><b>${esc(d.contact_name || '')}</b></div>
-    <div><div>Tanggal: <b>${fdate(d.doc_date)}</b></div>${d.due_date ? `<div>${inv ? 'Jatuh tempo' : 'Dikirim'}: <b>${fdate(d.due_date)}</b></div>` : ''}${d.ref2 ? `<div>PO: <b>${esc(d.ref2)}</b></div>` : ''}</div></div>
+    <div><div>Tanggal: <b>${fdate(d.doc_date)}</b></div>${d.due_date ? `<div>${inv ? 'Jatuh tempo' : 'Dikirim'}: <b>${fdate(d.due_date)}</b></div>` : ''}${d.ref2 ? `<div>PO: <b>${esc(d.ref2)}</b></div>` : ''}${d.project_name ? `<div>Proyek: <b>${esc(d.project_name)}</b></div>` : ''}${d.sales_name ? `<div>Sales: <b>${esc(d.sales_name)}</b></div>` : ''}${d.shipper ? `<div>Pengirim: <b>${esc(d.shipper)}</b></div>` : ''}${d.terms_text ? `<div>Syarat: <b>${esc(d.terms_text)}</b></div>` : ''}</div></div>
   <div class="scroll" style="margin-top:16px"><table><thead><tr><th>#</th><th>Item</th><th>Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th>${aDn ? '<th class="num no-print" title="Jumlah × 11/12, tidak dicetak">DPP Nilai Lain</th>' : ''}</tr></thead><tbody>
-  ${(lines || []).filter(l => !inv || qbRole(l) === 'item').map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.sku || '')}</td><td>${esc(l.descr || l.sku || '')}</td><td class="num">${l.qty != null ? Number(l.qty).toLocaleString('id-ID') : ''}</td><td class="num">${l.rate != null ? rp(l.rate) : ''}</td><td class="num">${rp(l.amount)}</td>${aDn ? `<td class="num muted no-print">${isPpnSku(l.sku) ? '-' : rp(r2(Number(l.amount || 0) * 11 / 12))}</td>` : ''}</tr>`).join('')}
+  ${(() => { let no = 0; return (lines || []).filter(l => !inv || l.is_note || qbRole(l) === 'item').map(l => l.is_note ? `<tr class="${l.note_hidden ? 'no-print' : ''}"><td></td><td colspan="${aDn ? 6 : 5}" style="font-style:italic;white-space:pre-line">${l.note_hidden ? '<span class="pill p-void">internal, tidak dicetak</span> ' : ''}${esc(l.descr || '')}</td></tr>` : `<tr><td>${++no}</td><td>${esc(l.sku || '')}</td><td>${esc(l.descr || l.sku || '')}</td><td class="num">${l.qty != null ? Number(l.qty).toLocaleString('id-ID') : ''}</td><td class="num">${l.rate != null ? rp(l.rate) : ''}</td><td class="num">${rp(l.amount)}${Number(l.disc_pct) ? ` <small class="muted">(disk ${fnum(l.disc_pct)}%)</small>` : ''}</td>${aDn ? `<td class="num muted no-print">${isPpnSku(l.sku) || l.no_ppn ? '-' : rp(r2(Number(l.amount || 0) * 11 / 12))}</td>` : ''}</tr>`).join(''); })()}
   </tbody></table></div>
   <div class="tot" style="margin-top:12px">${inv ? qbTotRows(d, lines || []) : `<div class="g"><span>Total</span><span class="num">Rp ${rp(d.total)}</span></div>`}${inv && Number(d.balance) ? `<div><b>Sisa</b><b class="num">Rp ${rp(d.balance)}</b></div>` : ''}</div>
   ${d.memo ? `<p class="muted">Catatan: ${esc(d.memo)}</p>` : ''}
   <p class="muted no-print" style="font-size:13px">Dokumen lama dari QuickBooks. Mengedit dokumen ini hanya mengubah isi dokumen (untuk cetak ulang / arsip) — tidak mengubah saldo piutang, hutang, stok, atau laporan keuangan.</p></div>`;
-  $('#qed')?.addEventListener('click', () => qbDocEdit(d, lines || []));
+  $('#qed')?.addEventListener('click', () => inv ? (location.hash = '#qb-edit-' + encodeURIComponent(d.txn_id)) : qbDocEdit(d, lines || []));
 }
 function qbDocEdit(d, lines) {
   const inv = d.kind === 'invoice';
@@ -1852,6 +1900,7 @@ async function route() {
     else if ((m = h.match(/^#bill-(\d+)$/))) await viewBill(+m[1]);
     else if (h === '#bayar-vendor') await viewPayVendor();
     else if ((m = h.match(/^#bayar-vendor-v(\d+)$/))) await viewPayVendor(+m[1]);
+    else if ((m = h.match(/^#qb-edit-(.+)$/))) await viewNewInvoice(null, null, decodeURIComponent(m[1]));
     else if ((m = h.match(/^#qb-(.+)$/))) await viewQbDoc(decodeURIComponent(m[1]));
     else if (h === '#password') await changePassword();
     else await viewPiutang();
