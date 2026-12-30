@@ -997,6 +997,22 @@ async function viewPayVendor(vendorId) {
 }
 
 // ---------- arsip dokumen QuickBooks (hanya baca) ----------
+// arsip QB: baris item ONGKIR / PPh 23 dikenali otomatis (bisa dikoreksi), DP/pelunasan diisi manual — hanya tampilan
+const qbRole = l => l.role || (/ongkir|ongkos kirim|biaya kirim/i.test((l.sku || '') + ' ' + (l.descr || '')) ? 'ship' : /pph/i.test((l.sku || '') + ' ' + (l.descr || '')) ? 'pph' : 'item');
+function qbTotRows(d, lines) {
+  const sum = r => lines.filter(l => qbRole(l) === r).reduce((t, l) => t + Number(l.amount || 0), 0);
+  const items = r2(sum('item')), ship = r2(sum('ship')), pph = r2(Math.abs(sum('pph'))), grand = Number(d.total);
+  const hl = 'background:#ffff00;-webkit-print-color-adjust:exact;print-color-adjust:exact;font-weight:700';
+  const dp = Number(d.dp_amount || (d.dp_pct ? R0(items * d.dp_pct / 100) : 0)), lbl = `DP${d.dp_pct ? ' ' + fnum(d.dp_pct) + '%' : ''}`;
+  if (!ship && !pph && !d.bill_mode) return `<div class="g"><span>Total</span><span class="num">Rp ${rp(grand)}</span></div>`;
+  let h = `<div style="font-weight:700"><span>TOTAL</span><span class="num">${rp(items)}</span></div>`;
+  if (d.bill_mode === 'dp') h += `<div style="${hl}"><span>${lbl}</span><span class="num">${rp(dp)}</span></div>`;
+  if (d.bill_mode === 'pelunasan') h += `<div style="font-weight:700"><span>${lbl}</span><span class="num">${rp(dp)}</span></div><div style="${hl}"><span>PELUNASAN</span><span class="num">${rp(items - dp)}</span></div>`;
+  if (ship) h += `<div style="font-weight:700"><span>Ongkir</span><span class="num">${rp(ship)}</span></div>`;
+  if (pph) h += `<div style="font-weight:700"><span>PPh 23</span><span class="num">${rp(pph)}</span></div>`;
+  if (ship || pph) h += `<div style="${hl}"><span>Grand Total</span><span class="num">${rp(grand)}</span></div>`;
+  return h;
+}
 async function viewQbDoc(txnId) {
   const [{ data: d, error }, { data: lines }] = await Promise.all([
     sb.from('qb_doc').select('*').eq('txn_id', txnId).single(),
@@ -1014,9 +1030,9 @@ async function viewQbDoc(txnId) {
     <div><div class="muted">${inv ? 'Customer' : 'Vendor'}</div><b>${esc(d.contact_name || '')}</b></div>
     <div><div>Tanggal: <b>${fdate(d.doc_date)}</b></div>${d.due_date ? `<div>${inv ? 'Jatuh tempo' : 'Dikirim'}: <b>${fdate(d.due_date)}</b></div>` : ''}${d.ref2 ? `<div>PO: <b>${esc(d.ref2)}</b></div>` : ''}</div></div>
   <div class="scroll" style="margin-top:16px"><table><thead><tr><th>#</th><th>Item</th><th>Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody>
-  ${(lines || []).map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.sku || '')}</td><td>${esc(l.descr || l.sku || '')}</td><td class="num">${l.qty != null ? Number(l.qty).toLocaleString('id-ID') : ''}</td><td class="num">${l.rate != null ? rp(l.rate) : ''}</td><td class="num">${rp(l.amount)}</td></tr>`).join('')}
+  ${(lines || []).filter(l => !inv || qbRole(l) === 'item').map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.sku || '')}</td><td>${esc(l.descr || l.sku || '')}</td><td class="num">${l.qty != null ? Number(l.qty).toLocaleString('id-ID') : ''}</td><td class="num">${l.rate != null ? rp(l.rate) : ''}</td><td class="num">${rp(l.amount)}</td></tr>`).join('')}
   </tbody></table></div>
-  <div class="tot" style="margin-top:12px"><div class="g"><span>Total</span><span class="num">Rp ${rp(d.total)}</span></div>${inv && Number(d.balance) ? `<div><b>Sisa</b><b class="num">Rp ${rp(d.balance)}</b></div>` : ''}</div>
+  <div class="tot" style="margin-top:12px">${inv ? qbTotRows(d, lines || []) : `<div class="g"><span>Total</span><span class="num">Rp ${rp(d.total)}</span></div>`}${inv && Number(d.balance) ? `<div><b>Sisa</b><b class="num">Rp ${rp(d.balance)}</b></div>` : ''}</div>
   ${d.memo ? `<p class="muted">Catatan: ${esc(d.memo)}</p>` : ''}
   <p class="muted no-print" style="font-size:13px">Dokumen lama dari QuickBooks. Mengedit dokumen ini hanya mengubah isi dokumen (untuk cetak ulang / arsip) — tidak mengubah saldo piutang, hutang, stok, atau laporan keuangan.</p></div>`;
   $('#qed')?.addEventListener('click', () => qbDocEdit(d, lines || []));
@@ -1031,8 +1047,11 @@ function qbDocEdit(d, lines) {
     <label>Tanggal<input id="qd" type="date" value="${d.doc_date || ''}"></label>
     <label>${inv ? 'Jatuh tempo' : 'Tanggal kirim'}<input id="qdd" type="date" value="${d.due_date || ''}"></label>
     ${inv ? `<label>No. PO customer<input id="qr" value="${esc(d.ref2 || '')}"></label>` : '<input id="qr" type="hidden" value="">'}
-    <label>Catatan<input id="qm" value="${esc(d.memo || '')}"></label></div>
-  <div class="scroll" style="margin-top:12px"><table class="lines"><thead><tr><th style="min-width:180px">Item / SKU</th><th style="min-width:260px">Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th><th></th></tr></thead><tbody id="ql"></tbody></table></div>
+    <label>Catatan<input id="qm" value="${esc(d.memo || '')}"></label>
+    ${inv ? `<label>Tampilan tagihan<select id="qbm"><option value="">Biasa</option><option value="dp">DP (tagihan uang muka)</option><option value="pelunasan">Pelunasan (TOTAL − DP)</option></select></label>
+    <div class="grid2" style="gap:8px"><label>DP nominal (Rp)<input id="qda" inputmode="numeric" value="${d.dp_amount ? rp(d.dp_amount) : ''}"></label><label>atau DP (%)<input id="qdp" inputmode="decimal" value="${d.dp_pct ? String(Number(d.dp_pct)).replace('.', ',') : ''}"></label></div>` : ''}</div>
+  ${inv ? '<p class="muted">Kolom <b>Tampil sebagai</b>: baris ONGKIR dan PPh 23 otomatis dipindah ke ringkasan bawah (bisa diubah). Hanya tampilan — total dokumen tidak berubah.</p>' : ''}
+  <div class="scroll" style="margin-top:12px"><table class="lines"><thead><tr><th style="min-width:180px">Item / SKU</th><th style="min-width:260px">Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th>${inv ? '<th>Tampil sebagai</th>' : ''}<th></th></tr></thead><tbody id="ql"></tbody></table></div>
   <p><button type="button" id="qa">+ Baris</button></p><div class="tot" id="qt"></div>
   <p class="right"><button class="pri" id="qs">Simpan perubahan arsip</button></p></form>`;
   const tb = $('#ql');
@@ -1042,22 +1061,24 @@ function qbDocEdit(d, lines) {
     $('#qt').innerHTML = `<div><span>Total awal (QB)</span><span class="num">${rp(orig)}</span></div><div class="g"><span>Total baru</span><span class="num">Rp ${rp(t)}</span></div>
       <div style="color:${Math.abs(df) < 0.01 ? 'var(--ok,#16a34a)' : 'var(--bad)'};font-weight:600"><span>Selisih</span><span class="num">${Math.abs(df) < 0.01 ? '0 ✓' : rp(df)}</span></div>`; };
   const add = (l = {}) => { const tr = document.createElement('tr');
-    tr.innerHTML = `<td><div class="ac"><input class="s" placeholder="ketik SKU / nama"></div></td><td><input class="ds"></td><td><input class="q num" inputmode="decimal" placeholder="—"></td><td><input class="p num" inputmode="numeric"></td><td><input class="a num" inputmode="numeric" title="Untuk baris tanpa qty (mis. PPN, jasa), isi jumlahnya langsung"></td><td><button type="button" class="danger rm">✕</button></td>`;
+    tr.innerHTML = `<td><div class="ac"><input class="s" placeholder="ketik SKU / nama"></div></td><td><input class="ds"></td><td><input class="q num" inputmode="decimal" placeholder="—"></td><td><input class="p num" inputmode="numeric"></td><td><input class="a num" inputmode="numeric" title="Untuk baris tanpa qty (mis. PPN, jasa), isi jumlahnya langsung"></td>${inv ? '<td><select class="ro"><option value="item">Barang / jasa</option><option value="ship">Ongkir</option><option value="pph">PPh 23</option></select></td>' : ''}<td><button type="button" class="danger rm">✕</button></td>`;
     tb.appendChild(tr);
     autocomplete($('.s', tr), items, x => ({ main: x.sku, sub: `${x.description || ''} · stok ${rp(x.qty_on_hand)} · harga ${rp(x.sales_price)}`, text: x.sku + ' ' + (x.description || '') }), x => {
       $('.s', tr).value = x.sku; if (!$('.ds', tr).value.trim()) $('.ds', tr).value = x.description || x.sku;
       if (!$('.q', tr).value.trim()) $('.q', tr).value = '1'; if (!num($('.p', tr).value) && x.sales_price > 0) $('.p', tr).value = rp(x.sales_price); calc(); $('.q', tr).focus(); });
     $('.s', tr).value = l.sku || ''; $('.ds', tr).value = l.descr || ''; $('.q', tr).value = l.qty != null ? String(Number(l.qty)).replace('.', ',') : '';
-    $('.p', tr).value = l.rate != null ? rp(l.rate) : ''; $('.a', tr).value = rp(l.amount || 0); $('.rm', tr).onclick = () => { tr.remove(); calc(); }; tr.addEventListener('input', calc); };
-  lines.forEach(add); if (!lines.length) add(); calc();
+    $('.p', tr).value = l.rate != null ? rp(l.rate) : ''; $('.a', tr).value = rp(l.amount || 0); if (inv) $('.ro', tr).value = qbRole(l); $('.rm', tr).onclick = () => { tr.remove(); calc(); }; tr.addEventListener('input', calc); };
+  lines.forEach(add); if (!lines.length) add(); calc(); if (inv) $('#qbm').value = d.bill_mode || '';
   $('#qa').onclick = () => add(); $('#bk').onclick = () => viewQbDoc(d.txn_id);
   $('#qf').addEventListener('submit', async e => { e.preventDefault();
-    const ls = [...tb.rows].map(r => { const q = $('.q', r).value.trim(); return { sku: $('.s', r).value.trim(), descr: $('.ds', r).value.trim(), qty: q === '' ? null : num(q.replace('.', ',')), rate: $('.p', r).value.trim() === '' ? null : num($('.p', r).value), amount: q === '' ? num($('.a', r).value) : null }; }).filter(l => l.sku || l.descr || l.amount);
+    const ls = [...tb.rows].map(r => { const q = $('.q', r).value.trim(); return { sku: $('.s', r).value.trim(), descr: $('.ds', r).value.trim(), qty: q === '' ? null : num(q.replace('.', ',')), rate: $('.p', r).value.trim() === '' ? null : num($('.p', r).value), amount: q === '' ? num($('.a', r).value) : null, role: inv ? $('.ro', r).value : null }; }).filter(l => l.sku || l.descr || l.amount);
     if (!ls.length) return toast('Minimal 1 baris', 1);
+    if (inv && $('#qbm').value && !(num($('#qda').value) > 0) && !(num($('#qdp').value.replace('.', ',')) > 0)) return toast('Isi DP nominal atau %', 1);
     if (Math.abs(newTot - orig) >= 0.01 && !confirm(`Total berubah dari Rp ${rp(orig)} menjadi Rp ${rp(newTot)} (selisih ${rp(newTot - orig)}).\nTotal di arsip seharusnya tetap sama dengan QuickBooks. Tetap simpan?`)) return;
     if (!confirm('Simpan perubahan dokumen arsip QB? (pembukuan tidak berubah)')) return;
     $('#qs').disabled = true;
-    const { error } = await sb.rpc('update_qb_archive_doc', { p_txn_id: d.txn_id, p_head: { contact_name: $('#qc').value, doc_date: $('#qd').value, due_date: $('#qdd').value, ref2: $('#qr').value, memo: $('#qm').value }, p_lines: ls });
+    const { error } = await sb.rpc('update_qb_archive_doc', { p_txn_id: d.txn_id, p_head: { contact_name: $('#qc').value, doc_date: $('#qd').value, due_date: $('#qdd').value, ref2: $('#qr').value, memo: $('#qm').value,
+      ...(inv ? { bill_mode: $('#qbm').value, dp_amount: num($('#qda').value) || '', dp_pct: num($('#qdp').value.replace('.', ',')) || '' } : {}) }, p_lines: ls });
     $('#qs').disabled = false; if (error) return toast(errMsg(error), 1);
     toast('Dokumen arsip diperbarui'); viewQbDoc(d.txn_id); });
 }
