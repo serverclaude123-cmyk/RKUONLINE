@@ -948,6 +948,25 @@ async function viewNewPO(editId) {
 }
 
 // ---------- detail PO (+ cetak) ----------
+// Bill & pembayaran terkait PO (tertaut, atau cocok otomatis: vendor + barang sama) + riwayat bank QB
+async function loadPoRelated(args) {
+  const el = $('#porel'); if (!el) return; el.innerHTML = '<p class="muted">Memuat bill & pembayaran…</p>';
+  const { data: r, error } = await sb.rpc('po_related', { p_po_id: null, p_txn: null, ...args });
+  if (error) { el.innerHTML = `<p class="muted">Bill & pembayaran tidak bisa dimuat: ${esc(errMsg(error))}</p>`; return; }
+  const B = r.bills || [], P = r.pays || [], Q = r.qb_pays || [];
+  const tot = B.reduce((t, b) => t + Number(b.total || 0), 0), paid = B.reduce((t, b) => t + Number(b.paid || 0), 0), bal = B.reduce((t, b) => t + Number(b.balance || 0), 0);
+  el.innerHTML = `<h2>Bill & pembayaran</h2>${B.length ? `<table><thead><tr><th>No. bill</th><th>Tanggal</th><th class="num">Total</th><th class="num">Dibayar</th><th class="num">Sisa</th><th>Status</th><th>Keterangan</th></tr></thead><tbody>
+    ${B.map(b => `<tr class="click" data-h="${b.src === 'app' ? '#bill-' + b.id : '#qb-' + encodeURIComponent(b.txn)}"><td>${esc(b.no || '')}</td><td>${fdate(b.date)}</td><td class="num">${rp(b.total)}</td>
+      <td class="num">${b.paid == null ? '-' : rp(b.paid)}</td><td class="num">${b.balance == null ? '-' : rp(b.balance)}</td><td>${PST[b.status] || esc(b.status || '')}</td><td class="muted" style="font-size:12px">${esc(b.how)}</td></tr>`).join('')}
+    </tbody>${B.length > 1 ? `<tfoot><tr><th colspan="2">Total</th><th class="num">${rp(tot)}</th><th class="num">${rp(paid)}</th><th class="num">${rp(bal)}</th><th colspan="2"></th></tr></tfoot>` : ''}</table>`
+    : '<p class="muted">Belum ada bill yang tertaut atau cocok dengan PO ini.</p>'}
+  ${P.length ? `<h3 style="margin-top:14px">Pembayaran (RKU Online)</h3><table><thead><tr><th>Tanggal</th><th>Bank</th><th>Ref</th><th>Untuk bill</th><th class="num">Jumlah</th></tr></thead><tbody>
+    ${P.map(x => `<tr><td>${fdate(x.date)}</td><td>${esc(x.bank || '')}</td><td>${esc(x.ref || '')}</td><td>${esc(x.bill || '')}</td><td class="num">${rp(x.amount)}</td></tr>`).join('')}</tbody></table>` : ''}
+  ${Q.length ? `<h3 style="margin-top:14px">Pembayaran ke ${esc(r.vendor || 'vendor')} dari mutasi bank QuickBooks</h3><table><thead><tr><th>Tanggal</th><th>Bank</th><th>Jenis</th><th>Memo</th><th class="num">Jumlah</th></tr></thead><tbody>
+    ${Q.map(x => `<tr><td>${fdate(x.date)}</td><td>${esc(x.bank || '')}</td><td>${esc(x.type || '')}</td><td>${esc(x.memo || '')}</td><td class="num">${rp(x.amount)}</td></tr>`).join('')}</tbody></table>
+    <p class="muted" style="font-size:12px">Riwayat bank QB tidak mencatat bill mana yang dibayar: ini semua pembayaran ke vendor tersebut di sekitar tanggal PO/bill.</p>` : ''}`;
+  el.querySelectorAll('tr[data-h]').forEach(tr => tr.onclick = () => location.hash = tr.dataset.h);
+}
 async function viewPO(id) {
   const [{ data: po, error }, { data: lines }, { data: bills }] = await Promise.all([
     sb.from('v_po_list').select('*').eq('id', id).single(),
@@ -971,7 +990,8 @@ async function viewPO(id) {
   </tbody></table></div>
   <div class="tot" style="margin-top:12px"><div><span>Subtotal</span><span class="num">${rp(sub)}</span></div><div><span>PPN 11%</span><span class="num">${rp(ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(sub + ppn)}</span></div></div>
   ${po.memo ? `<p class="muted">Catatan: ${esc(po.memo)}</p>` : ''}
-  ${(bills || []).length ? `<h2 class="no-print">Bill dari PO ini</h2><table class="no-print"><tbody>${bills.map(b => `<tr class="click" onclick="location.hash='#bill-${b.id}'"><td>${esc(b.bill_no || '')}</td><td>${fdate(b.bill_date)}</td><td class="num">${rp(b.total)}</td><td>${PST[b.status]}</td></tr>`).join('')}</tbody></table>` : ''}</div>`;
+  </div><div id="porel" class="no-print"></div>`;
+  loadPoRelated({ p_po_id: id });
   $('#close')?.addEventListener('click', async () => { if (!confirm('Tutup PO ini? Sisa barang yang belum datang tidak ditunggu lagi.')) return;
     const { error } = await sb.rpc('close_po', { p_po_id: id }); if (error) return toast(errMsg(error), 1); toast('PO ditutup'); viewPO(id); });
 }
@@ -1169,6 +1189,7 @@ async function viewQbDoc(txnId) {
   ${d.memo ? `<p class="muted">Catatan: ${esc(d.memo)}</p>` : ''}
   <p class="muted no-print" style="font-size:13px">Dokumen lama dari QuickBooks. Mengedit dokumen ini hanya mengubah isi dokumen (untuk cetak ulang / arsip) — tidak mengubah saldo piutang, hutang, stok, atau laporan keuangan.</p></div>`;
   $('#qed')?.addEventListener('click', () => inv ? (location.hash = '#qb-edit-' + encodeURIComponent(d.txn_id)) : qbDocEdit(d, lines || []));
+  if (d.kind === 'po') { app.insertAdjacentHTML('beforeend', '<div id="porel" class="no-print"></div>'); loadPoRelated({ p_txn: d.txn_id }); }
   if (inv) {
     $('#pfmt').value = P.fmt; $('#pfmt').onchange = () => { localStorage.setItem('arsipFmt', $('#pfmt').value); viewQbDoc(txnId); };
     $('#expf').onchange = async e => { const f = e.target.value; e.target.value = ''; if (!f) return;
