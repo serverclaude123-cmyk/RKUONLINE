@@ -255,14 +255,26 @@ async function viewNewInvoice(editId, fromPo, arch) {
   const tb = $('#ln'); let poTotal = null, archOrig = null, lastGrand = 0;
   const addComp = (tr, c = {}) => {
     const cr = document.createElement('tr');
-    cr.innerHTML = `<td><div class="ac"><input class="cit" placeholder="SKU stok"></div></td><td><input class="cds" placeholder="deskripsi"></td><td><input class="cq num" inputmode="decimal" style="width:80px" value="${c.qty != null ? String(Number(c.qty)).replace('.', ',') : 1}"></td><td class="muted cst"></td><td><button type="button" class="danger crm" aria-label="hapus komponen">✕</button></td>`;
+    cr.innerHTML = `<td><div class="ac"><input class="cit" placeholder="SKU stok"></div></td><td><input class="cds" placeholder="deskripsi"></td><td><input class="cq num" inputmode="decimal" style="width:80px" value="${c.qty != null ? String(Number(c.qty)).replace('.', ',') : 1}"></td><td class="muted cst"></td><td class="num ccv"></td><td><button type="button" class="danger crm" aria-label="hapus komponen">✕</button></td>`;
     $('.cl', tr._sub).appendChild(cr);
+    const hp0 = c.hpp ?? c.cost_at_sale ?? c.unit_cost; if (hp0 != null) cr.dataset.hpp = Number(hp0);
+    else if (c.item_id || c.sku) items().then(its => { const x = its.find(y => c.item_id ? y.id === c.item_id : String(y.sku).toUpperCase() === String(c.sku).toUpperCase()); if (x && cr.dataset.hpp == null) { cr.dataset.hpp = Number(x.avg_cost || 0); $('.cst', cr).textContent = `stok ${rp(x.qty_on_hand)} · HPP ${rp(x.avg_cost)}`; rk(tr); } });
+    $('.cq', cr).addEventListener('input', () => calc());
     autocomplete($('.cit', cr), items, x => ({ main: x.sku, sub: `${x.description || ''} · stok ${rp(x.qty_on_hand)} · HPP ${rp(x.avg_cost)}`, text: x.sku + ' ' + (x.description || '') }), x => {
-      if (!$('.cds', cr).value) $('.cds', cr).value = x.description || x.sku; $('.cst', cr).textContent = `stok ${rp(x.qty_on_hand)} · HPP ${rp(x.avg_cost)}`; });
-    if (c.item_id) { $('.cit', cr).dataset.id = c.item_id; $('.cit', cr).value = c.sku || ''; }
+      if (!$('.cds', cr).value) $('.cds', cr).value = x.description || x.sku; $('.cst', cr).textContent = `stok ${rp(x.qty_on_hand)} · HPP ${rp(x.avg_cost)}`; cr.dataset.hpp = Number(x.avg_cost || 0); calc(); });
+    if (c.item_id) $('.cit', cr).dataset.id = c.item_id; if (c.sku) $('.cit', cr).value = c.sku;
     $('.cds', cr).value = c.description || '';
-    $('.crm', cr).onclick = () => { cr.remove(); cnt(tr); }; cnt(tr);
+    $('.crm', cr).onclick = () => { cr.remove(); cnt(tr); calc(); }; cnt(tr); rk(tr);
   };
+  // perakitan: total biaya komponen (qty × HPP) dan selisih terhadap harga jual baris (termasuk PPN)
+  const rkLine = tr => { const a = r2(num($('.q', tr).value.replace('.', ',')) * num($('.p', tr).value) * (1 - Math.min(100, Math.max(0, num($('.dc', tr).value.replace('.', ',')))) / 100));
+    return $('#ppn').checked && !$('.np', tr).checked ? R0(a * 1.11) : a; };
+  const rk = tr => { if (!tr._sub) return { cost: 0, n: 0, sale: 0 }; let cost = 0, n = 0;
+    for (const cr of $('.cl', tr._sub).rows) { const q = num($('.cq', cr).value.replace('.', ',')), h = Number(cr.dataset.hpp || 0), v = r2(q * h); cost += v; n++; $('.ccv', cr).textContent = cr.dataset.hpp != null ? rp(v) : '?'; }
+    cost = r2(cost); const sale = rkLine(tr), df = r2(sale - cost);
+    $('.rkc', tr).innerHTML = n ? `<span title="Total biaya perakitan">Rp ${rp(cost)}</span><br><span style="color:${df < 0 ? 'var(--bad)' : 'var(--ok,#16a34a)'}" title="Penjualan (incl. PPN) − biaya perakitan">± ${rp(df)}</span>` : '';
+    $('.rkt', tr._sub).innerHTML = n ? `<b>Total biaya perakitan: Rp ${rp(cost)}</b> · Penjualan baris ini${$('#ppn').checked && !$('.np', tr).checked ? ' (incl. PPN)' : ''}: Rp ${rp(sale)} · <b style="color:${df < 0 ? 'var(--bad)' : 'var(--ok,#16a34a)'}">Selisih: Rp ${rp(df)}${sale ? ` (${(df / sale * 100).toFixed(1).replace('.', ',')}%)` : ''}</b>` : '';
+    return { cost, n, sale }; };
   const cnt = tr => { const n = $('.cl', tr._sub).rows.length; $('.cb', tr).textContent = n ? `📦 ${n}` : '📦'; $('.cb', tr).title = n ? `${n} komponen (stok keluar) — klik untuk lihat` : 'Tambah rincian komponen yang keluar dari stok'; };
   const addNote = (pre = {}) => {
     const tr = document.createElement('tr'); tr.className = 'nt';
@@ -272,12 +284,12 @@ async function viewNewInvoice(editId, fromPo, arch) {
   };
   const addLine = (pre) => {
     const tr = document.createElement('tr'); tr.className = 'ln';
-    tr.innerHTML = `<td><div class="ac"><input class="it" placeholder="SKU / nama"></div><small class="muted st"></small></td><td><input class="ds"></td><td><div style="display:flex;gap:4px;align-items:center"><input class="q num" inputmode="decimal" value="1"><select class="um" style="width:84px;min-width:84px" title="Satuan">${uomOpts('PCS')}</select></div></td><td><input class="p num" inputmode="numeric" value="0"></td><td><input class="dc num" inputmode="decimal" value="" placeholder="-" style="width:60px"></td><td class="num am">0</td><td class="num dn muted" title="Jumlah × 11/12 — tidak dicetak">-</td><td style="text-align:center;white-space:nowrap"><input type="checkbox" class="np" style="min-height:auto" title="Tanpa PPN"></td><td class="c"><input type="checkbox" class="sv" style="min-height:auto" title="Jasa — dipotong PPh 23"></td><td style="white-space:nowrap"><button type="button" class="cb">📦</button> <button type="button" class="danger rm" aria-label="hapus baris">✕</button></td>`;
+    tr.innerHTML = `<td><div class="ac"><input class="it" placeholder="SKU / nama"></div><small class="muted st"></small></td><td><input class="ds"></td><td><div style="display:flex;gap:4px;align-items:center"><input class="q num" inputmode="decimal" value="1"><select class="um" style="width:84px;min-width:84px" title="Satuan">${uomOpts('PCS')}</select></div></td><td><input class="p num" inputmode="numeric" value="0"></td><td><input class="dc num" inputmode="decimal" value="" placeholder="-" style="width:60px"></td><td class="num am">0</td><td class="num dn muted" title="Jumlah × 11/12 — tidak dicetak">-</td><td style="text-align:center;white-space:nowrap"><input type="checkbox" class="np" style="min-height:auto" title="Tanpa PPN"></td><td class="c"><input type="checkbox" class="sv" style="min-height:auto" title="Jasa — dipotong PPh 23"></td><td style="white-space:nowrap"><button type="button" class="cb">📦</button> <button type="button" class="danger rm" aria-label="hapus baris">✕</button><div class="rkc num" style="font-size:12px;line-height:1.3"></div></td>`;
     tb.appendChild(tr);
     const sub = document.createElement('tr'); sub.className = 'sub'; sub.hidden = true;
-    sub.innerHTML = `<td colspan="10" style="background:var(--pri2);padding:8px 12px"><b>Rincian barang keluar dari stok</b> <span class="muted">(tidak tercetak; harga 0, dipakai untuk stok &amp; HPP)</span>
-      <table style="margin-top:6px"><thead><tr><th style="min-width:240px">Item stok</th><th style="min-width:220px">Deskripsi</th><th class="num">Qty total</th><th></th><th></th></tr></thead><tbody class="cl"></tbody></table>
-      <button type="button" class="ca">+ Komponen</button></td>`;
+    sub.innerHTML = `<td colspan="10" style="background:var(--pri2);padding:8px 12px"><b>Rincian perakitan / barang keluar dari stok</b> <span class="muted">${arch ? '(tidak tercetak; arsip QB: hanya hitungan biaya perakitan, stok tidak berubah)' : '(tidak tercetak; harga 0, dipakai untuk stok &amp; HPP)'}</span>
+      <table style="margin-top:6px"><thead><tr><th style="min-width:240px">Item stok</th><th style="min-width:220px">Deskripsi</th><th class="num">Qty total</th><th></th><th class="num">Biaya (qty × HPP)</th><th></th></tr></thead><tbody class="cl"></tbody></table>
+      <button type="button" class="ca">+ Komponen</button><div class="rkt" style="margin-top:6px"></div></td>`;
     tr.after(sub); tr._sub = sub;
     $('.cb', tr).onclick = () => { sub.hidden = !sub.hidden; if (!sub.hidden && !$('.cl', sub).rows.length) addComp(tr); };
     $('.ca', sub).onclick = () => addComp(tr);
@@ -317,17 +329,20 @@ async function viewNewInvoice(editId, fromPo, arch) {
       + (!jasa && $('#pph').checked ? '<div style="color:var(--bad);font-size:13px"><span>PPh 23 belum dihitung: centang kolom <b>PPh 23</b> pada baris jasa</span></div>' : '')
       + `<div class="g"><span>Ditagih</span><span class="num">Rp ${rp(B.grand)}</span></div>`;
     lastGrand = r2(B.grand);
+    { let c = 0, n = 0; [...tb.querySelectorAll(':scope > tr.ln')].forEach(r => { const x = rk(r); c += x.cost; n += x.n; });
+      if (n) { const df = r2(B.grand - c); $('#tot').insertAdjacentHTML('beforeend', `<div class="muted" style="border-top:1px dashed var(--line,#ccc);margin-top:4px;padding-top:4px"><span>Total biaya perakitan (tidak dicetak)</span><span class="num">${rp(c)}</span></div>
+        <div style="color:${df < 0 ? 'var(--bad)' : 'var(--ok,#16a34a)'};font-weight:600"><span>Selisih penjualan − perakitan</span><span class="num">${rp(df)}</span></div>`); } }
     if (archOrig != null) { const df = r2(lastGrand - archOrig); $('#tot').insertAdjacentHTML('beforeend', `<div class="muted"><span>Total awal (QB)</span><span class="num">${rp(archOrig)}</span></div>
       <div style="color:${Math.abs(df) < 0.01 ? 'var(--ok,#16a34a)' : 'var(--bad)'};font-weight:600"><span>Selisih</span><span class="num">${Math.abs(df) < 0.01 ? '0 ✓' : rp(df)}</span></div>`); }
   };
   if (arch) {
-    const [{ data: d, error }, { data: ls }] = await Promise.all([sb.from('qb_doc').select('*').eq('txn_id', arch).single(), sb.from('qb_doc_line').select('*').eq('txn_id', arch).order('line_no')]);
+    const [{ data: d, error }, { data: ls }, { data: cps }] = await Promise.all([sb.from('qb_doc').select('*').eq('txn_id', arch).single(), sb.from('qb_doc_line').select('*').eq('txn_id', arch).order('line_no'),
+      sb.from('qb_doc_comp').select('*').eq('txn_id', arch).order('id')]);
     if (error) return toast(errMsg(error), 1);
     if (d.kind !== 'invoice') { location.hash = '#qb-' + encodeURIComponent(arch); return; }
     archOrig = Number(d.total); tb.dataset.qb = '1';
     $('#ttl').textContent = 'Edit arsip ' + (d.doc_no || '');
     $('#ttl').insertAdjacentHTML('afterend', `<p class="card" style="background:#fffbe6">Dokumen <b>arsip QuickBooks</b> (${d.status === 'paid' ? 'lunas' : 'terbuka'}). Hanya merapikan isi dokumen untuk cetak / catatan — <b>pembukuan, piutang dan stok tidak berubah</b>. Versi asli QB tersimpan otomatis. Usahakan <b>Selisih = 0</b> supaya total tetap sama dengan QuickBooks.</p>`);
-    if (!document.getElementById('archcss')) document.head.insertAdjacentHTML('beforeend', '<style id="archcss">#ln .cb{display:none}</style>');
     const its = await items(), bySku = new Map(its.map(x => [String(x.sku).toUpperCase(), x]));
     const cs = await customers(), c = cs.find(x => x.name.trim().toLowerCase() === String(d.contact_name || '').trim().toLowerCase());
     $('#invno').value = d.doc_no || ''; $('#invno').disabled = true; $('#cust').value = d.contact_name || ''; if (c) $('#cust').dataset.id = c.id;
@@ -338,7 +353,8 @@ async function viewNewInvoice(editId, fromPo, arch) {
     $('#mode').closest('label').insertAdjacentHTML('afterend', '<p class="muted" style="font-size:13px">Arsip QB: semua isian di sini hanya tampilan dokumen.</p>');
     (ls || []).forEach(l => { if (l.is_note) return addNote({ description: l.descr, note_hidden: l.note_hidden });
       const it = l.sku ? bySku.get(String(l.sku).toUpperCase()) : null;
-      addLine({ item_id: it?.id, sku: l.sku, description: l.descr || l.sku || '', qty: l.qty != null ? l.qty : 1, price: l.qty != null ? (l.rate ?? 0) : l.amount, disc_pct: l.disc_pct, no_ppn: l.no_ppn, is_service: l.is_service, uom: l.uom || it?.uom || 'PCS' });
+      addLine({ item_id: it?.id, sku: l.sku, description: l.descr || l.sku || '', qty: l.qty != null ? l.qty : 1, price: l.qty != null ? (l.rate ?? 0) : l.amount, disc_pct: l.disc_pct, no_ppn: l.no_ppn, is_service: l.is_service, uom: l.uom || it?.uom || 'PCS',
+        components: (cps || []).filter(c => c.parent_line === l.line_no).map(c => { const ci = c.sku ? bySku.get(String(c.sku).toUpperCase()) : null; return { item_id: ci?.id, sku: c.sku, description: c.descr || '', qty: c.qty, unit_cost: c.unit_cost }; }) });
       const tr = [...tb.querySelectorAll(':scope > tr.ln')].pop(); if (!it && l.sku) $('.it', tr).value = l.sku; });
     $('#save').textContent = 'Simpan perubahan arsip';
   } else if (editId) {
@@ -420,7 +436,9 @@ async function viewNewInvoice(editId, fromPo, arch) {
     for (const r of tb.querySelectorAll(':scope > tr.ln, :scope > tr.nt')) {
       if (r.classList.contains('nt')) { const t = $('.nd', r).value.trim(); if (t) ls.push({ is_note: true, descr: t, note_hidden: $('.nh', r).checked }); continue; }
       const l = { sku: $('.it', r).value.trim(), descr: $('.ds', r).value.trim(), qty: num($('.q', r).value.replace('.', ',')), rate: num($('.p', r).value), disc_pct: num($('.dc', r).value.replace('.', ',')) || 0, no_ppn: $('.np', r).checked, is_service: $('.sv', r).checked, uom: $('.um', r).value, role: 'item' };
-      if (!l.sku && !l.descr) continue; if (!(l.qty > 0)) return toast('Qty harus lebih dari 0', 1); ls.push(l);
+      if (!l.sku && !l.descr) continue; if (!(l.qty > 0)) return toast('Qty harus lebih dari 0', 1);
+      l.components = [...$('.cl', r._sub).rows].map(cr => ({ sku: $('.cit', cr).value.trim(), descr: $('.cds', cr).value.trim(), qty: num($('.cq', cr).value.replace('.', ',')), unit_cost: cr.dataset.hpp ?? '' })).filter(c => c.sku || c.descr);
+      ls.push(l);
     }
     if (!ls.some(l => !l.is_note)) return toast('Isi minimal satu baris barang/jasa', 1);
     if (Math.abs(lastGrand - archOrig) >= 0.01 && !confirm(`Total berubah dari Rp ${rp(archOrig)} menjadi Rp ${rp(lastGrand)} (selisih ${rp(lastGrand - archOrig)}).\nTotal arsip seharusnya sama dengan QuickBooks. Tetap simpan?`)) return;
@@ -658,6 +676,9 @@ async function viewInvoice(id) {
     const cs = lines.filter(c => c.parent_id === l.id); return `<tr><td>${++no}</td><td>${esc(l.item?.sku || '')}</td><td>${esc(l.description)}${l.no_ppn ? ' <small class="muted">(tanpa PPN)</small>' : ''}${cs.length ? ` <button type="button" class="no-print tg" data-p="${l.id}" style="min-height:auto;padding:2px 8px;font-size:12px">▸ Rincian barang keluar (${cs.length})</button>` : ''}</td><td class="num">${Number(l.qty).toLocaleString('id-ID')} ${esc(uomOf(l))}</td><td class="num">${rp(l.price)}</td><td class="num">${rp(l.amount)}</td>${dnTd(l)}</tr>
     ${cs.map(c => `<tr class="no-print cr-${l.id}" hidden style="background:var(--pri2)"><td></td><td><small>${esc(c.item?.sku || '')}</small></td><td><small>↳ ${esc(c.description)}</small></td><td class="num"><small>${Number(c.qty).toLocaleString('id-ID')}</small></td><td class="num" colspan="${dnOn ? 3 : 2}"><small class="muted">HPP ${c.cost_at_sale != null ? rp(c.qty * c.cost_at_sale) : '— (bukan item stok)'}</small></td></tr>`).join('')}`; }).join(''); })()}
   </tbody></table></div>
+  ${(() => { const L = lines || [], tx = Number(inv.ppn_rate) > 0 || Number(inv.ppn) > 0;
+    return rakitHtml(L.filter(l => !l.is_component && !l.is_note).map(l => { const cs = L.filter(c => c.parent_id === l.id);
+      return { desc: l.description || l.item?.sku || '', sale: tx && !l.no_ppn ? R0(Number(l.amount) * 1.11) : Number(l.amount), cost: r2(cs.reduce((t, c) => t + Number(c.qty) * Number(c.cost_at_sale || 0), 0)), unk: cs.filter(c => c.cost_at_sale == null).length, comps: cs }; }), Number(inv.total), tx); })()}
   ${(() => { const X = invXL(inv, lines || []);
     const opts = [X.dpp && ['dpp', 'DPP Nilai Lain'], X.mode !== 'full' && ['dp', X.mode === 'dp' ? 'DP' : 'DP & Pelunasan'], X.ship && ['ship', 'Ongkir'], X.pph && ['pph', 'PPh 23']].filter(Boolean);
     return `${opts.length ? `<p class="no-print muted" style="margin:12px 0 0;text-align:right">Tampilkan di cetakan: ${opts.map(([k, l]) => `<label style="display:inline-flex;flex-direction:row;gap:4px;align-items:center;margin-left:10px"><input type="checkbox" class="ph" data-k="${k}" style="min-height:auto"${(inv.print_hide || []).includes(k) ? '' : ' checked'}> ${l}</label>`).join('')}</p>` : ''}
@@ -1379,10 +1400,20 @@ function qbTotRows(d, lines) {
   if (ship || pph) h += `<div style="${hl}"><span>Grand Total</span><span class="num">${rp(grand)}</span></div>`;
   return h;
 }
+// ringkasan perakitan (tidak dicetak): per baris jual → total biaya komponen & selisih terhadap penjualan incl. PPN
+function rakitHtml(rows, grand, ppn) {
+  rows = rows.filter(r => r.comps.length); if (!rows.length) return '';
+  const tc = r2(rows.reduce((t, r) => t + r.cost, 0)), ts = r2(rows.reduce((t, r) => t + r.sale, 0)), col = v => `color:${v < 0 ? 'var(--bad)' : 'var(--ok,#16a34a)'}`;
+  return `<div class="no-print" style="margin-top:16px"><h2 style="margin-bottom:4px">Perakitan <small class="muted" style="font-weight:normal">(tidak dicetak)</small></h2><div class="scroll"><table><thead><tr><th>Barang jual</th><th class="num">Penjualan${ppn ? ' (incl. PPN)' : ''}</th><th class="num">Total biaya perakitan</th><th class="num">Selisih</th><th class="num">%</th></tr></thead><tbody>
+  ${rows.map(r => `<tr><td>${esc(r.desc)} <small class="muted">· ${r.comps.length} komponen${r.unk ? ` · ${r.unk} tanpa HPP` : ''}</small></td><td class="num">${rp(r.sale)}</td><td class="num">${rp(r.cost)}</td><td class="num" style="${col(r.sale - r.cost)};font-weight:600">${rp(r2(r.sale - r.cost))}</td><td class="num">${r.sale ? ((r.sale - r.cost) / r.sale * 100).toFixed(1).replace('.', ',') : '-'}</td></tr>`).join('')}
+  </tbody><tfoot><tr><th>Total</th><th class="num">${rp(ts)}</th><th class="num">${rp(tc)}</th><th class="num" style="${col(ts - tc)}">${rp(r2(ts - tc))}</th><th class="num">${ts ? ((ts - tc) / ts * 100).toFixed(1).replace('.', ',') : '-'}</th></tr>
+  ${grand != null ? `<tr><td class="muted">Total ditagih invoice − total biaya perakitan</td><td class="num muted">${rp(grand)}</td><td class="num muted">${rp(tc)}</td><td class="num" style="${col(grand - tc)}">${rp(r2(grand - tc))}</td><td></td></tr>` : ''}</tfoot></table></div></div>`;
+}
 async function viewQbDoc(txnId) {
-  const [{ data: d, error }, { data: lines }] = await Promise.all([
+  const [{ data: d, error }, { data: lines }, { data: cps }] = await Promise.all([
     sb.from('qb_doc').select('*').eq('txn_id', txnId).single(),
-    sb.from('qb_doc_line').select('*').eq('txn_id', txnId).order('line_no')]);
+    sb.from('qb_doc_line').select('*').eq('txn_id', txnId).order('line_no'),
+    sb.from('qb_doc_comp').select('*').eq('txn_id', txnId).order('id')]);
   if (error) return toast(errMsg(error), 1);
   const inv = d.kind === 'invoice';
   // PO yang di QB masih "open" tapi semua barangnya sudah dibill → tampil Selesai
@@ -1418,6 +1449,8 @@ async function viewQbDoc(txnId) {
   <div class="scroll" style="margin-top:16px"><table><thead><tr><th>#</th><th>Item</th><th>Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th>${aDn ? '<th class="num no-print" title="Jumlah × 11/12, tidak dicetak">DPP Nilai Lain</th>' : ''}</tr></thead><tbody>
   ${(() => { let no = 0; return (lines || []).filter(l => !inv || l.is_note || qbRole(l) === 'item').map(l => l.is_note ? `<tr class="${l.note_hidden ? 'no-print' : ''}"><td></td><td colspan="${aDn ? 6 : 5}" style="font-style:italic;white-space:pre-line">${l.note_hidden ? '<span class="pill p-void">internal, tidak dicetak</span> ' : ''}${esc(l.descr || '')}</td></tr>` : `<tr><td>${++no}</td><td>${esc(l.sku || '')}</td><td>${esc(l.descr || l.sku || '')}</td><td class="num">${l.qty != null ? Number(l.qty).toLocaleString('id-ID') + (l.uom ? ' ' + esc(l.uom) : '') : ''}</td><td class="num">${l.rate != null ? rp(l.rate) : ''}</td><td class="num">${rp(l.amount)}${Number(l.disc_pct) ? ` <small class="muted">(disk ${fnum(l.disc_pct)}%)</small>` : ''}</td>${aDn ? `<td class="num muted no-print">${isPpnSku(l.sku) || l.no_ppn ? '-' : rp(r2(Number(l.amount || 0) * 11 / 12))}</td>` : ''}</tr>`).join(''); })()}
   </tbody></table></div>
+  ${inv ? rakitHtml((lines || []).filter(l => !l.is_note).map(l => { const cs = (cps || []).filter(c => c.parent_line === l.line_no);
+      return { desc: l.descr || l.sku || '', sale: d.with_ppn && !l.no_ppn ? R0(Number(l.amount) * 1.11) : Number(l.amount), cost: r2(cs.reduce((t, c) => t + Number(c.qty) * Number(c.unit_cost || 0), 0)), unk: cs.filter(c => !Number(c.unit_cost)).length, comps: cs }; }), Number(d.total), !!d.with_ppn) : ''}
   <div class="tot" style="margin-top:12px">${inv ? qbTotRows(d, lines || []) : `<div class="g"><span>Total</span><span class="num">Rp ${rp(d.total)}</span></div>`}${inv && Number(d.balance) ? `<div><b>Sisa</b><b class="num">Rp ${rp(d.balance)}</b></div>` : ''}</div>
   ${d.memo ? `<p class="muted">Catatan: ${esc(d.memo)}</p>` : ''}
   <p class="muted no-print" style="font-size:13px">Dokumen lama dari QuickBooks. Mengedit dokumen ini hanya mengubah isi dokumen (untuk cetak ulang / arsip) — tidak mengubah saldo piutang, hutang, stok, atau laporan keuangan.</p></div>`;
