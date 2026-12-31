@@ -76,3 +76,7 @@ nav a[hidden]{display:none!important}
 .tk .tk-sig{display:flex;justify-content:space-between;padding:4px 8mm 0;font-size:13px}
 
 .exp,.exp *{color-scheme:light}.exp *:not([style*="ffff00"]){background-color:transparent!important}.exp *{color:#000!important}
+
+.tabs{display:flex;gap:4px;margin:0 0 12px;border-bottom:1px solid var(--line,#ddd)}.tabs button{border:1px solid var(--line,#ddd);border-bottom:0;border-radius:8px 8px 0 0;background:transparent;padding:6px 16px;margin-bottom:-1px;font-weight:600;opacity:.65}.tabs button.on{opacity:1;background:var(--card,#fff)}
+.cc{display:grid;grid-template-columns:330px 1fr;gap:12px;align-items:start}.cc-list{max-height:70vh;overflow:auto}.cc-list td{padding:5px 6px;font-size:13px}.cc-list tr.sel td{background:var(--pri2,#e8f0fe);font-weight:600}
+@media (max-width:900px){.cc{grid-template-columns:1fr}.cc-list{max-height:40vh}}

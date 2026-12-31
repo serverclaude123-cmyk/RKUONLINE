@@ -109,8 +109,85 @@ async function viewPiutang() {
 }
 
 // ---------------- daftar invoice ----------------
+// ---------------- invoice: tab Customer (seperti Customer Center QB) & Transaksi ----------------
+const invTabs = t => `<div class="tabs no-print"><button type="button" data-tab="cust" class="${t === 'cust' ? 'on' : ''}">Customer</button><button type="button" data-tab="trx" class="${t === 'trx' ? 'on' : ''}">Transaksi</button></div>`;
+const bindInvTabs = () => app.querySelectorAll('.tabs [data-tab]').forEach(b => b.onclick = () => { localStorage.setItem('invTab', b.dataset.tab); location.hash === '#invoice' ? viewInvoices() : (location.hash = '#invoice'); });
+async function viewCustCenter(selId) {
+  app.innerHTML = `<h1>Invoice penjualan</h1>${invTabs('cust')}
+  <div class="cc">
+    <div class="card cc-left" style="padding:10px">
+      <div style="display:flex;gap:6px;margin-bottom:6px"><select id="ccv" style="flex:0 0 auto"><option value="all">Customer aktif</option><option value="bal">Ada saldo piutang</option></select><input id="ccq" type="search" placeholder="cari nama" style="flex:1;min-width:0"></div>
+      <div class="cc-list"><table><thead id="ccth"><tr><th data-k="name">Nama</th><th class="num" data-k="bal">Saldo</th></tr></thead><tbody id="cctb"><tr><td colspan="2" class="muted">Memuat…</td></tr></tbody></table></div>
+      <p class="muted" id="cccnt" style="font-size:12px;margin:6px 0 0"></p>
+    </div>
+    <div class="cc-right">
+      <div class="card" id="ccinfo"><p class="muted">Pilih customer di sebelah kiri.</p></div>
+      <div class="card" style="margin-top:12px">
+        <div class="bar" style="margin:0 0 8px"><label>Status<select id="ccs"><option value="">Semua</option><option value="open">Belum lunas</option><option value="paid">Lunas</option></select></label>
+          <label>Tanggal<select id="ccd"><option value="">Semua</option><option value="y0">Tahun ini</option><option value="y1">Tahun lalu</option><option value="d90">90 hari terakhir</option><option value="rg">Rentang…</option></select></label>
+          <label id="ccrg" style="display:none">Dari<input id="ccd1" type="date"></label><label id="ccrg2" style="display:none">Sampai<input id="ccd2" type="date"></label>
+          <button class="pri" id="ccnew" hidden>+ Invoice baru</button></div>
+        <div class="scroll"><table><thead id="ccith"><tr><th data-k="inv_no">No. invoice</th><th data-k="inv_date">Tanggal</th><th data-k="due_date">Jatuh tempo</th><th class="num" data-k="days_overdue">Umur</th><th class="num" data-k="total">Jumlah</th><th class="num" data-k="balance">Sisa</th><th>Status</th></tr></thead><tbody id="ccitb"></tbody></table></div>
+        <p class="muted" id="ccicnt" style="font-size:13px"></p>
+      </div>
+    </div>
+  </div>`;
+  bindInvTabs();
+  const [cs, { data: ag }] = await Promise.all([customers(), sb.from('v_ar_aging').select('customer_id,saldo_piutang')]);
+  const bal = new Map((ag || []).map(r => [r.customer_id, Number(r.saldo_piutang)]));
+  const all = cs.map(c => ({ ...c, bal: bal.get(c.id) || 0 }));
+  let cur = null, inv = [];
+  const drawList = () => {
+    const q = $('#ccq').value.trim().toLowerCase().split(/\s+/).filter(Boolean), v = $('#ccv').value;
+    const rows = all.filter(c => (v !== 'bal' || Math.abs(c.bal) >= 0.01) && q.every(w => c.name.toLowerCase().includes(w)));
+    $('#cctb').innerHTML = rows.slice(0, 1500).map(c => `<tr class="click${cur?.id === c.id ? ' sel' : ''}" data-c="${c.id}"><td>${esc(c.name)}</td><td class="num">${rp(c.bal)}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">Tidak ada</td></tr>';
+    $('#cccnt').textContent = `${rows.length} customer` + (rows.length > 1500 ? ' (1500 pertama ditampilkan, persempit pencarian)' : '');
+  };
+  sortable($('#ccth'), all, drawList, { k: 'name', dir: 1 }); drawList();
+  ['ccq', 'ccv'].forEach(i => $('#' + i).addEventListener('input', drawList));
+  const dateRange = () => { const v = $('#ccd').value, y = new Date().getFullYear();
+    $('#ccrg').style.display = $('#ccrg2').style.display = v === 'rg' ? '' : 'none';
+    if (v === 'y0') return [`${y}-01-01`, `${y}-12-31`]; if (v === 'y1') return [`${y - 1}-01-01`, `${y - 1}-12-31`];
+    if (v === 'd90') return [addDays(today(), -90), null]; if (v === 'rg') return [$('#ccd1').value || null, $('#ccd2').value || null]; return [null, null]; };
+  const so = { k: 'inv_date', dir: -1 };
+  const drawInv = () => {
+    $('#ccitb').innerHTML = inv.map(r => { const late = r.status === 'open' && r.days_overdue > 0;
+      return `<tr class="click" data-k="${r.archive ? 'q' + esc(r.key.slice(1)) : r.id}"><td><b>${esc(r.inv_no || '(tanpa no.)')}</b>${r.archive ? ' <span class="pill p-void">arsip QB</span>' : r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.inv_date)}</td><td>${fdate(r.due_date)}</td>
+        <td class="num">${late ? `<span class="pill p-late">+${r.days_overdue} hr</span>` : ''}</td><td class="num">${rp(r.total)}</td><td class="num">${rp(r.balance)}</td><td><span class="pill p-${r.status}">${{ open: 'Belum lunas', paid: 'Lunas', void: 'Batal' }[r.status] || r.status}</span></td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">Tidak ada invoice</td></tr>';
+    const t = inv.filter(r => r.status !== 'void').reduce((a, r) => (a.t += Number(r.total || 0), a.b += Number(r.balance || 0), a), { t: 0, b: 0 });
+    $('#ccicnt').textContent = `${inv.length} invoice · jumlah Rp ${rp(t.t)} · sisa Rp ${rp(t.b)}` + (inv.length >= 500 ? ' (500 terbaru — persempit tanggal)' : '');
+  };
+  const loadInv = async () => {
+    if (!cur) return; const [d1, d2] = dateRange();
+    let q = sb.from('v_invoice_all').select('*').or(`customer_id.eq.${cur.id},and(archive.eq.true,customer.eq."${cur.name.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}")`);
+    if ($('#ccs').value) q = q.eq('status', $('#ccs').value); if (d1) q = q.gte('inv_date', d1); if (d2) q = q.lte('inv_date', d2);
+    const { data, error } = await q.order(so.k, { ascending: so.dir > 0, nullsFirst: false }).order('inv_no', { ascending: false }).limit(500);
+    if (error) return toast(errMsg(error), 1); inv = data; drawInv(); };
+  serverSort($('#ccith'), so, loadInv);
+  const pick = async id => {
+    cur = all.find(c => c.id === id); if (!cur) return; localStorage.setItem('ccSel', id); drawList();
+    $('#ccnew').hidden = !can('sales', 'finance');
+    const { data: c } = await sb.from('contact').select('id,name,company,address,address_store,npwp,tax_id_type,nik,nik_name,phone,email,terms_days,cust_no').eq('id', id).single();
+    const row = (k, v) => v ? `<div style="display:flex;gap:10px;padding:2px 0"><span class="muted" style="min-width:120px">${k}</span><span style="white-space:pre-line">${esc(v)}</span></div>` : '';
+    $('#ccinfo').innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2 style="margin:0">${esc(c.name)}</h2>
+        <div style="display:flex;gap:6px">${can('sales', 'finance', 'penawaran') ? '<button id="cced">✎ Edit customer</button>' : ''}</div></div>
+      <div class="grid2" style="margin-top:8px"><div>${row('Customer No', c.cust_no)}${row('Perusahaan', c.company && c.company !== c.name ? c.company : '')}${row('Telepon', c.phone)}${row('Email', c.email)}${row('Termin', c.terms_days != null ? c.terms_days + ' hari' : '')}
+        ${c.tax_id_type === 'nik' ? row('NIK', fmtTaxId(c.nik) + (c.nik_name ? ' a.n. ' + c.nik_name : '')) : row('NPWP', fmtTaxId(c.npwp))}</div>
+        <div>${row('Alamat NPWP', c.address && c.address !== c.name ? c.address : '')}${row('Alamat toko', c.address_store)}
+        <div style="display:flex;gap:10px;padding:2px 0"><span class="muted" style="min-width:120px">Saldo piutang</span><b>Rp ${rp(cur.bal)}</b></div></div></div>`;
+    $('#cced')?.addEventListener('click', () => editCustomer(id, () => { cache.cust = null; viewCustCenter(id); }));
+    loadInv();
+  };
+  $('#cctb').addEventListener('click', e => { const tr = e.target.closest('[data-c]'); if (tr) pick(+tr.dataset.c); });
+  ['ccs', 'ccd', 'ccd1', 'ccd2'].forEach(i => $('#' + i).addEventListener('change', loadInv));
+  $('#ccitb').addEventListener('click', e => { const tr = e.target.closest('[data-k]'); if (tr) location.hash = tr.dataset.k[0] === 'q' ? '#qb-' + tr.dataset.k.slice(1) : '#inv-' + tr.dataset.k; });
+  $('#ccnew').onclick = () => { window.__preCust = cur?.id; location.hash = '#invoice-baru'; };
+  const first = selId || +localStorage.getItem('ccSel') || 0;
+  if (first && all.some(c => c.id === first)) { pick(first); setTimeout(() => app.querySelector('#cctb tr.sel')?.scrollIntoView({ block: 'center' }), 50); }
+}
 async function viewInvoices(customerId) {
-  app.innerHTML = `<h1>Invoice penjualan</h1>
+  if (customerId || (localStorage.getItem('invTab') || 'trx') === 'cust') return viewCustCenter(customerId);
+  app.innerHTML = `<h1>Invoice penjualan</h1>${invTabs('trx')}
   <div class="bar"><label>Cari (no / customer / PO / proyek / sales / barang)<input id="q" type="search" placeholder="mis. wiring, ATS 547, 0001"></label>
   <label>Status<select id="st"><option value="open">Belum lunas</option><option value="paid">Lunas</option><option value="void">Batal</option><option value="">Semua (+ arsip QB)</option></select></label>
   <label>Dari tanggal<input id="d1" type="date"></label><label>Sampai tanggal<input id="d2" type="date"></label>
@@ -138,6 +215,7 @@ async function viewInvoices(customerId) {
   if (window.__preSearch) { $('#q').value = window.__preSearch; $('#st').value = ''; window.__preSearch = null; }
   $('#q').addEventListener('input', () => { if ($('#q').value.trim() && $('#st').value === 'open') $('#st').value = ''; clearTimeout(t); t = setTimeout(load, 300); });
   $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-k]'); if (tr) location.hash = tr.dataset.k[0] === 'q' ? '#qb-' + tr.dataset.k.slice(1) : '#inv-' + tr.dataset.k; });
+  bindInvTabs();
   load();
 }
 
@@ -301,6 +379,8 @@ async function viewNewInvoice(editId, fromPo, arch) {
     $('#ppn').checked = !!cp?.with_ppn; $('#disc').value = rp(cp?.discount || 0);
     (pl || []).forEach(l => addLine({ ...l, sku: l.item?.sku, components: l.is_section ? (qls || []).filter(q => (q.section || '') === l.section).map(q => ({ item_id: q.item_id, sku: q.item?.sku, description: q.description, qty: Number(q.qty) * Number(l.qty) })) : [] }));
   } else addLine();
+  if (!editId && !fromPo && !arch && window.__preCust) { const pc = (await customers()).find(x => x.id === window.__preCust); window.__preCust = null;
+    if (pc) { $('#cust').value = pc.name; $('#cust').dataset.id = pc.id; if (pc.terms_days != null) $('#terms').value = pc.terms_days; } }
   calc();
   $('#add').onclick = () => addLine(); $('#addn').onclick = () => addNote(); fillProjects();
   $('#newit').onclick = () => itemDialog(it => { fillNewItem(tb, ':scope > tr.ln', addLine, it, Number(it.sales_price) || 0); calc(); });
