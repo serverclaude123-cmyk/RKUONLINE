@@ -1494,7 +1494,7 @@ function qbDocEdit(d, lines) {
   const tb = $('#ql');
   const orig = Number(d.total); let newTot = orig;
   const calc = () => { let t = 0; const hp = inv && [...tb.rows].some(r => isPpnSku($('.s', r).value));
-    [...tb.rows].forEach(r => { const q = $('.q', r).value.trim(), a = q === '' ? num($('.a', r).value) : r2(num(q.replace('.', ',')) * num($('.p', r).value)); if (q !== '') $('.a', r).value = rp(a); t += a;
+    [...tb.rows].forEach(r => { const q = $('.q', r).value.trim(), a = q === '' ? num($('.a', r).value) : r2(num(q.replace('.', ',')) * num($('.p', r).value)); if (q !== '' && document.activeElement !== $('.a', r)) $('.a', r).value = rp(a); t += a;
       if (inv) $('.dn', r).textContent = hp && !isPpnSku($('.s', r).value) && $('.ro', r).value === 'item' ? rp(r2(a * 11 / 12)) : '-'; });
     if (inv) { const jasa = [...tb.rows].filter(r => $('.sv', r).checked && $('.ro', r).value === 'item').reduce((x, r) => x + num($('.a', r).value), 0);
       $('#qpphv').readOnly = $('#qpph').checked; if ($('#qpph').checked) $('#qpphv').value = rp(R0(jasa * 0.02));
@@ -1509,7 +1509,9 @@ function qbDocEdit(d, lines) {
       $('.s', tr).value = x.sku; if (!$('.ds', tr).value.trim()) $('.ds', tr).value = x.description || x.sku;
       if (!$('.q', tr).value.trim()) $('.q', tr).value = '1'; if (!num($('.p', tr).value) && x.sales_price > 0) $('.p', tr).value = rp(x.sales_price); calc(); $('.q', tr).focus(); });
     $('.s', tr).value = l.sku || ''; $('.ds', tr).value = l.descr || ''; $('.q', tr).value = l.qty != null ? String(Number(l.qty)).replace('.', ',') : '';
-    $('.p', tr).value = l.rate != null ? rp(l.rate) : ''; $('.a', tr).value = rp(l.amount || 0); if (inv) { $('.ro', tr).value = qbRole(l); $('.sv', tr).checked = !!l.is_service; } $('.rm', tr).onclick = () => { tr.remove(); calc(); }; tr.addEventListener('input', calc); };
+    $('.p', tr).value = l.rate != null ? rp(l.rate) : ''; $('.a', tr).value = rp(l.amount || 0); if (inv) { $('.ro', tr).value = qbRole(l); $('.sv', tr).checked = !!l.is_service; } $('.rm', tr).onclick = () => { tr.remove(); calc(); };
+    $('.a', tr).addEventListener('input', () => { const q = num($('.q', tr).value.replace('.', ',')); if ($('.q', tr).value.trim() && q > 0) $('.p', tr).value = rp(r2(num($('.a', tr).value) / q)); });
+    $('.a', tr).addEventListener('blur', calc); tr.addEventListener('input', calc); };
   let body = lines;
   if (inv) { const sh = lines.filter(l => qbRole(l) === 'ship'), ph = lines.filter(l => qbRole(l) === 'pph'); body = lines.filter(l => qbRole(l) === 'item');
     const shv = r2(sh.reduce((x, l) => x + Number(l.amount || 0), 0)), phv = r2(Math.abs(ph.reduce((x, l) => x + Number(l.amount || 0), 0)));
