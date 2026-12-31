@@ -284,7 +284,7 @@ async function viewNewInvoice(editId, fromPo, arch) {
   };
   const addLine = (pre) => {
     const tr = document.createElement('tr'); tr.className = 'ln';
-    tr.innerHTML = `<td><div class="ac"><input class="it" placeholder="SKU / nama"></div><small class="muted st"></small></td><td><input class="ds"></td><td><div style="display:flex;gap:4px;align-items:center"><input class="q num" inputmode="decimal" value="1"><select class="um" style="width:84px;min-width:84px" title="Satuan">${uomOpts('PCS')}</select></div></td><td><input class="p num" inputmode="numeric" value="0"></td><td><input class="dc num" inputmode="decimal" value="" placeholder="-" style="width:60px"></td><td class="num am">0</td><td class="num dn muted" title="Jumlah × 11/12 — tidak dicetak">-</td><td style="text-align:center;white-space:nowrap"><input type="checkbox" class="np" style="min-height:auto" title="Tanpa PPN"></td><td class="c"><input type="checkbox" class="sv" style="min-height:auto" title="Jasa — dipotong PPh 23"></td><td style="white-space:nowrap"><button type="button" class="cb">📦</button> <button type="button" class="danger rm" aria-label="hapus baris">✕</button><div class="rkc num" style="font-size:12px;line-height:1.3"></div></td>`;
+    tr.innerHTML = `<td><div class="ac"><input class="it" placeholder="SKU / nama"></div><small class="muted st"></small></td><td><input class="ds"></td><td><div style="display:flex;gap:4px;align-items:center"><input class="q num" inputmode="decimal" value="1"><select class="um" style="width:84px;min-width:84px" title="Satuan">${uomOpts('PCS')}</select></div></td><td><input class="p num" inputmode="numeric" value="0"></td><td><input class="dc num" inputmode="decimal" value="" placeholder="-" style="width:60px"></td><td class="num"><input class="am num" inputmode="numeric" value="0" style="width:140px" title="Bisa diisi langsung — harga satuan dihitung otomatis (jumlah ÷ qty)"></td><td class="num dn muted" title="Jumlah × 11/12 — tidak dicetak">-</td><td style="text-align:center;white-space:nowrap"><input type="checkbox" class="np" style="min-height:auto" title="Tanpa PPN"></td><td class="c"><input type="checkbox" class="sv" style="min-height:auto" title="Jasa — dipotong PPh 23"></td><td style="white-space:nowrap"><button type="button" class="cb">📦</button> <button type="button" class="danger rm" aria-label="hapus baris">✕</button><div class="rkc num" style="font-size:12px;line-height:1.3"></div></td>`;
     tb.appendChild(tr);
     const sub = document.createElement('tr'); sub.className = 'sub'; sub.hidden = true;
     sub.innerHTML = `<td colspan="10" style="background:var(--pri2);padding:8px 12px"><b>Rincian perakitan / barang keluar dari stok</b> <span class="muted">${arch ? '(tidak tercetak; arsip QB: hanya hitungan biaya perakitan, stok tidak berubah)' : '(tidak tercetak; harga 0, dipakai untuk stok &amp; HPP)'}</span>
@@ -308,12 +308,12 @@ async function viewNewInvoice(editId, fromPo, arch) {
       if (!tr.dataset.svManual && !$('.it', tr).dataset.id) $('.sv', tr).checked = JASA_RE.test($('.it', tr).value + ' ' + $('.ds', tr).value); };
     $('.ds', tr).addEventListener('input', autoNp); $('.sv', tr).addEventListener('change', () => { tr.dataset.svManual = 1; calc(); }); $('.np', tr).addEventListener('change', () => { tr.dataset.npManual = 1; calc(); });
     $('.rm', tr).onclick = () => { tr._sub.remove(); tr.remove(); calc(); };
-    tr.addEventListener('input', calc);
+    bindAm(tr); tr.addEventListener('input', calc);
   };
   const calc = () => {
     const lamt = r => r2(num($('.q', r).value.replace('.', ',')) * num($('.p', r).value) * (1 - Math.min(100, Math.max(0, num($('.dc', r).value.replace('.', ',')))) / 100));
     const qbHasPpn = tb.dataset.qb && [...tb.querySelectorAll(':scope > tr.ln .it')].some(x => isPpnSku(x.value));
-    let sub = 0, tax = 0; [...tb.querySelectorAll(':scope > tr.ln')].forEach(r => { const a = lamt(r); $('.am', r).textContent = rp(a); $('.dn', r).textContent = (tb.dataset.qb && !$('#ppn').checked ? qbHasPpn && !isPpnSku($('.it', r).value) && qbRole({ sku: $('.it', r).value, descr: $('.ds', r).value }) === 'item' : $('#ppn').checked) && !$('.np', r).checked ? rp(r2(a * 11 / 12)) : '-'; sub += a; if (!$('.np', r).checked) tax += a; });
+    let sub = 0, tax = 0; [...tb.querySelectorAll(':scope > tr.ln')].forEach(r => { const a = lamt(r); setAm(r, a); $('.dn', r).textContent = (tb.dataset.qb && !$('#ppn').checked ? qbHasPpn && !isPpnSku($('.it', r).value) && qbRole({ sku: $('.it', r).value, descr: $('.ds', r).value }) === 'item' : $('#ppn').checked) && !$('.np', r).checked ? rp(r2(a * 11 / 12)) : '-'; sub += a; if (!$('.np', r).checked) tax += a; });
     let jasa = 0; [...tb.querySelectorAll(':scope > tr.ln')].forEach(r => { if ($('.sv', r).checked) jasa += lamt(r); });
     const disc = num($('#disc').value), T = invTotals(sub, tax, disc, $('#ppn').checked), mode = $('#mode').value;
     const QB = !!tb.dataset.qb, dpA = num($('#dpa').value), dpP = num($('#dpp').value.replace('.', ','));
@@ -1115,7 +1115,7 @@ async function viewBills(vendorId) {
 function purchaseLines(tb, calc) {
   return (pre = {}) => {
     const tr = document.createElement('tr'); if (pre.po_line_id) tr.dataset.pol = pre.po_line_id;
-    tr.innerHTML = `<td><div class="ac"><input class="it" placeholder="SKU / nama"></div><small class="muted st"></small></td><td><input class="ds"></td><td><div style="display:flex;gap:4px;align-items:center"><input class="q num" inputmode="decimal" value="1"><select class="um" style="width:84px;min-width:84px" title="Satuan">${uomOpts('PCS')}</select></div></td><td><input class="p num" inputmode="numeric" value="0"></td><td class="num am">0</td><td><button type="button" class="danger rm" aria-label="hapus baris">✕</button></td>`;
+    tr.innerHTML = `<td><div class="ac"><input class="it" placeholder="SKU / nama"></div><small class="muted st"></small></td><td><input class="ds"></td><td><div style="display:flex;gap:4px;align-items:center"><input class="q num" inputmode="decimal" value="1"><select class="um" style="width:84px;min-width:84px" title="Satuan">${uomOpts('PCS')}</select></div></td><td><input class="p num" inputmode="numeric" value="0"></td><td class="num"><input class="am num" inputmode="numeric" value="0" style="width:140px" title="Bisa diisi langsung — harga satuan dihitung otomatis (jumlah ÷ qty)"></td><td><button type="button" class="danger rm" aria-label="hapus baris">✕</button></td>`;
     tb.appendChild(tr);
     const it = $('.it', tr);
     autocomplete(it, items, x => ({ main: x.sku, sub: `${x.description || ''} · stok ${rp(x.qty_on_hand)} · HPP ${rp(x.avg_cost)}`, text: x.sku + ' ' + (x.description || '') }), x => {
@@ -1128,14 +1128,22 @@ function purchaseLines(tb, calc) {
     if (pre.price != null) $('.p', tr).value = rp(pre.price);
     if (pre.note) $('.st', tr).textContent = pre.note;
     $('.rm', tr).onclick = () => { tr.remove(); calc(); };
-    tr.addEventListener('input', calc);
+    bindAm(tr); tr.addEventListener('input', calc);
   };
 }
 const readLines = tb => [...tb.rows].map(r => ({ item_id: $('.it', r).dataset.id ? +$('.it', r).dataset.id : null, description: $('.ds', r).value.trim(), qty: num($('.q', r).value.replace('.', ',')), price: num($('.p', r).value), uom: $('.um', r)?.value || null, po_line_id: r.dataset.pol ? +r.dataset.pol : null })).filter(l => l.item_id || l.description);
 // total PO: baris tidak dibulatkan (2 desimal); subtotal, PPN & total dibulatkan ke rupiah seperti invoice
 const poTotRows = (sub, ppn) => { const T = invTotals(sub, sub, 0, ppn);
   return `<div><span>Subtotal</span><span class="num">${rp(T.hj)}</span></div>${ppn ? `<div class="no-print"><span>DPP Nilai Lain 11/12</span><span class="num">${rp(T.dpp)}</span></div>` : ''}<div><span>PPN 11%</span><span class="num">${rp(T.ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(T.total)}</span></div>`; };
-const sumLines = tb => [...tb.rows].reduce((s, r) => { const a = r2(num($('.q', r).value.replace('.', ',')) * num($('.p', r).value)); $('.am', r).textContent = rp(a); return s + a; }, 0);
+// kolom Jumlah bisa diisi langsung: harga satuan = jumlah ÷ (qty × (1 − disk%)); harga disimpan 2 desimal
+const setAm = (r, a) => { const e = $('.am', r); if (!e) return; if (e.tagName !== 'INPUT') e.textContent = rp(a); else if (document.activeElement !== e) e.value = rp(a); };
+const bindAm = tr => { const e = $('.am', tr); if (!e || e.tagName !== 'INPUT') return;
+  e.addEventListener('input', () => { const q = num($('.q', tr).value.replace('.', ',')), dc = $('.dc', tr) ? Math.min(100, Math.max(0, num($('.dc', tr).value.replace('.', ',')))) : 0, f = q * (1 - dc / 100);
+    if (f > 0) $('.p', tr).value = rp(r2(num(e.value) / f)); });
+  e.addEventListener('focus', () => e.select());
+  e.addEventListener('blur', () => { const q = num($('.q', tr).value.replace('.', ',')), dc = $('.dc', tr) ? num($('.dc', tr).value.replace('.', ',')) : 0, want = num(e.value), got = r2(q * num($('.p', tr).value) * (1 - dc / 100));
+    e.value = rp(got); e.title = Math.abs(got - want) >= 0.005 ? `Diisi ${rp(want)} → harga satuan ${$('.p', tr).value} (2 desimal), jumlah jadi ${rp(got)}` : 'Bisa diisi langsung — harga satuan dihitung otomatis (jumlah ÷ qty)'; }); };
+const sumLines = tb => [...tb.rows].reduce((s, r) => { const a = r2(num($('.q', r).value.replace('.', ',')) * num($('.p', r).value)); setAm(r, a); return s + a; }, 0);
 
 // ---------- PO baru ----------
 async function viewNewPO(editId) {
