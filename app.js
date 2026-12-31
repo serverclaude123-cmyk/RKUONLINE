@@ -626,6 +626,7 @@ async function viewInvoice(id) {
     sb.from('sales_invoice_line').select('id,parent_id,is_component,is_note,note_hidden,description,qty,price,amount,disc_pct,no_ppn,cost_at_sale,disp_role,uom,item:item_id(sku,uom)').eq('invoice_id', id).order('id'),
     sb.from('payment_apply').select('amount,payment:payment_id(id,pay_date,ref_no,bank:bank_acc_id(full_name))').eq('invoice_id', id)]);
   if (error) return toast(errMsg(error), 1);
+  const { data: wos } = await sb.from('invoice_writeoff').select('id,wdate,amount,memo,is_void,acc:account_id(name)').eq('invoice_id', id).order('id');
   const [{ data: c }, { data: sets }] = await Promise.all([sb.from('contact').select('id,name,address,npwp,cust_no,terms_days,address_store,tax_id_type,nik,nik_name').eq('id', inv.customer_id).single(),
     sb.from('app_setting').select('key,value').in('key', ['company_address', 'invoice_bank_note', 'invoice_footer_note', 'invoice_signer'])]);
   const S = Object.fromEntries((sets || []).map(x => [x.key, x.value]));
@@ -670,6 +671,7 @@ async function viewInvoice(id) {
     <table style="margin-top:8px"><thead><tr><th>Baris</th><th class="num">Jumlah</th><th>Tampil sebagai</th></tr></thead><tbody>${(lines || []).filter(l => !l.is_component && !l.is_note).map(l => `<tr><td>${esc(l.item?.sku ? l.item.sku + ' — ' : '')}${esc(l.description)}</td><td class="num">${rp(l.amount)}</td><td><select class="qro" data-id="${l.id}"><option value="item">Barang / jasa</option><option value="ship">Ongkir</option><option value="pph">PPh 23</option></select></td></tr>`).join('')}</tbody></table>
     <p class="muted" style="font-size:13px">Baris ONGKIR dan PPh otomatis dikenali; ubah kalau salah. Baris PPN tetap baris biasa.</p><p><button class="pri" id="qds">Simpan tampilan</button></p></details>` : ''}
   ${(pays || []).length ? `<h2 class="no-print">Pembayaran</h2><table class="no-print"><tbody>${pays.map(p => `<tr><td>${fdate(p.payment?.pay_date)}</td><td>${esc(p.payment?.bank?.full_name || '')}</td><td>${esc(p.payment?.ref_no || '')}</td><td class="num">${rp(p.amount)}</td><td>${can('finance') ? `<button class="danger vp" data-p="${p.payment?.id}">Batalkan</button>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}
+  ${(wos || []).length ? `<h2 class="no-print">Biaya admin / selisih</h2><table class="no-print"><tbody>${wos.map(w => `<tr${w.is_void ? ' style="opacity:.5;text-decoration:line-through"' : ''}><td>${fdate(w.wdate)}</td><td>${esc(w.acc?.name || '')}</td><td>${esc(w.memo || '')}</td><td class="num">${rp(w.amount)}</td><td>${w.is_void ? 'Batal' : can('finance') ? `<button class="danger vw" data-w="${w.id}">Batalkan</button>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}
   </div>`;
   $('#pfmt').value = inv.print_format || 'pt';
   $('#expf').onchange = async e => { const f = e.target.value; e.target.value = ''; if (!f) return;
@@ -700,6 +702,10 @@ async function viewInvoice(id) {
       if (!confirm(`Hapus invoice ${inv.inv_no}? Tidak bisa dikembalikan dari aplikasi.`)) return;
       const { error } = await sb.rpc('delete_invoice', { p_invoice_id: id, p_reason: box.querySelector('[name=r]').value.trim() });
       if (error) return toast(errMsg(error), 1); toast('Invoice dihapus'); location.hash = '#invoice'; }));
+  app.querySelectorAll('.vw').forEach(btn => btn.onclick = async () => {
+    const r = prompt('Batalkan biaya admin ini (sisa tagihan kembali terbuka)? Tulis alasan:'); if (!r) return;
+    const { error } = await sb.rpc('void_invoice_writeoff', { p_id: +btn.dataset.w, p_reason: r }); if (error) return toast(errMsg(error), 1);
+    toast('Biaya admin dibatalkan'); viewInvoice(id); });
   $('#wo')?.addEventListener('click', async () => {
     const { data: accs } = await sb.from('account').select('id,name').in('type', ['Expense', 'OtherExpense']).in('name', ['Bank Service Charges', 'Bank Administration', 'Other Expenses']);
     actionBox(`<div style="flex-basis:100%"><b>Nolkan sisa invoice ${esc(inv.inv_no)}</b> — sisa Rp ${rp(inv.balance)} dicatat sebagai biaya (piutang berkurang, tidak ada uang masuk).</div>
