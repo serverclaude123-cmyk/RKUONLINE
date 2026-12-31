@@ -912,8 +912,99 @@ async function viewUtang() {
 // ---------- daftar PO / bill ----------
 const PST = { open: 'Menunggu barang', partial: 'Diterima sebagian', closed: 'Selesai', paid: 'Lunas', void: 'Batal' };   // status PO = penerimaan barang
 const BST = { open: 'Belum lunas', partial: 'Belum lunas', paid: 'Lunas', closed: 'Lunas', void: 'Batal' };          // status bill = pembayaran
+// ---------------- PO: tab Vendor (seperti Vendor Center QB) & Transaksi ----------------
+const poTabs = t => `<div class="tabs no-print"><button type="button" data-tab="vend" class="${t === 'vend' ? 'on' : ''}">Vendor</button><button type="button" data-tab="trx" class="${t === 'trx' ? 'on' : ''}">Transaksi</button></div>`;
+const bindPoTabs = () => app.querySelectorAll('.tabs [data-tab]').forEach(b => b.onclick = () => { localStorage.setItem('poTab', b.dataset.tab); location.hash === '#po' ? viewPOs() : (location.hash = '#po'); });
+async function viewVendCenter(selId) {
+  app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Purchase order</h1>${isBuy() ? '<a class="btn pri" href="#po-baru">+ PO baru</a>' : ''}</div>${poTabs('vend')}
+  <div class="cc">
+    <div class="card cc-left" style="padding:10px">
+      <div style="display:flex;gap:6px;margin-bottom:6px"><select id="ccv" style="flex:0 0 auto"><option value="all">Vendor aktif</option><option value="bal">Ada saldo hutang</option></select><input id="ccq" type="search" placeholder="cari nama" style="flex:1;min-width:0"></div>
+      <div class="cc-list"><table><thead id="ccth"><tr><th data-k="name">Nama</th><th class="num" data-k="bal">Hutang</th></tr></thead><tbody id="cctb"><tr><td colspan="2" class="muted">Memuat…</td></tr></tbody></table></div>
+      <p class="muted" id="cccnt" style="font-size:12px;margin:6px 0 0"></p>
+    </div>
+    <div class="cc-right">
+      <div class="card" id="ccinfo"><p class="muted">Pilih vendor di sebelah kiri.</p></div>
+      <div class="card" style="margin-top:12px">
+        <div class="bar" style="margin:0 0 8px"><label>Tampilkan<select id="ccw"><option value="po">PO</option><option value="bill">Bill</option></select></label>
+          <label>Status<select id="ccs"></select></label>
+          <label>Tanggal<select id="ccd"><option value="">Semua</option><option value="y0">Tahun ini</option><option value="y1">Tahun lalu</option><option value="d90">90 hari terakhir</option><option value="rg">Rentang…</option></select></label>
+          <label id="ccrg" style="display:none">Dari<input id="ccd1" type="date"></label><label id="ccrg2" style="display:none">Sampai<input id="ccd2" type="date"></label>
+          <button class="pri" id="ccnew" hidden>+ PO baru</button></div>
+        <div class="scroll"><table><thead id="ccith"></thead><tbody id="ccitb"></tbody></table></div>
+        <p class="muted" id="ccicnt" style="font-size:13px"></p>
+      </div>
+    </div>
+  </div>`;
+  bindPoTabs();
+  const [vs, { data: ag }] = await Promise.all([vendors(), sb.from('v_ap_aging').select('vendor_id,saldo_hutang')]);
+  const bal = new Map((ag || []).map(r => [r.vendor_id, Number(r.saldo_hutang)]));
+  const all = vs.map(v => ({ ...v, bal: bal.get(v.id) || 0 }));
+  let cur = null, rows = [];
+  const drawList = () => {
+    const q = $('#ccq').value.trim().toLowerCase().split(/\s+/).filter(Boolean), v = $('#ccv').value;
+    const L = all.filter(c => (v !== 'bal' || Math.abs(c.bal) >= 0.01) && q.every(w => c.name.toLowerCase().includes(w)));
+    $('#cctb').innerHTML = L.map(c => `<tr class="click${cur?.id === c.id ? ' sel' : ''}" data-c="${c.id}"><td>${esc(c.name)}</td><td class="num">${rp(c.bal)}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">Tidak ada</td></tr>';
+    $('#cccnt').textContent = `${L.length} vendor`;
+  };
+  sortable($('#ccth'), all, drawList, { k: 'name', dir: 1 }); drawList();
+  ['ccq', 'ccv'].forEach(i => $('#' + i).addEventListener('input', drawList));
+  const dateRange = () => { const v = $('#ccd').value, y = new Date().getFullYear();
+    $('#ccrg').style.display = $('#ccrg2').style.display = v === 'rg' ? '' : 'none';
+    if (v === 'y0') return [`${y}-01-01`, `${y}-12-31`]; if (v === 'y1') return [`${y - 1}-01-01`, `${y - 1}-12-31`];
+    if (v === 'd90') return [addDays(today(), -90), null]; if (v === 'rg') return [$('#ccd1').value || null, $('#ccd2').value || null]; return [null, null]; };
+  const setMode = () => { const po = $('#ccw').value === 'po';
+    $('#ccs').innerHTML = po ? '<option value="">Semua</option><option value="act">Menunggu barang</option><option value="closed">Selesai</option>' : '<option value="">Semua</option><option value="open">Belum lunas</option><option value="paid">Lunas</option>';
+    $('#ccith').innerHTML = po ? '<tr><th>No. PO</th><th>Tanggal</th><th>Proyek</th><th class="num">Total</th><th>Status</th></tr>' : '<tr><th>No. bill</th><th>Tanggal</th><th>Jatuh tempo</th><th class="num">Total</th><th class="num">Sisa</th><th>Status</th></tr>';
+    $('#ccnew').textContent = po ? '+ PO baru' : '+ Bill vendor'; $('#ccnew').hidden = !isBuy(); };
+  const load = async () => {
+    if (!cur) return; const [d1, d2] = dateRange(), st = $('#ccs').value, nm = cur.name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    if ($('#ccw').value === 'po') {
+      let q = sb.from('v_po_all').select('*').or(`vendor_id.eq.${cur.id},and(archive.eq.true,vendor.eq."${nm}")`);
+      if (st === 'act') q = q.in('status', ['open', 'partial']); else if (st) q = q.eq('status', st);
+      if (d1) q = q.gte('po_date', d1); if (d2) q = q.lte('po_date', d2);
+      const { data, error } = await q.order('po_date', { ascending: false }).order('po_no', { ascending: false }).limit(500); if (error) return toast(errMsg(error), 1);
+      rows = data;
+      $('#ccitb').innerHTML = rows.map(r => `<tr class="click" data-h="${r.archive ? '#qb-' + esc(r.key.slice(1)) : '#po-' + r.id}"><td><b>${esc(r.po_no || '(tanpa no.)')}</b>${r.archive ? ' <span class="pill p-void">arsip QB</span>' : ''}</td><td>${fdate(r.po_date)}</td><td>${esc(r.project_name || '')}</td><td class="num">${rp(r.total)}</td><td><span class="pill p-${r.status === 'closed' ? 'paid' : 'open'}">${PST[r.status] || r.status}</span></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Tidak ada PO</td></tr>';
+      $('#ccicnt').textContent = `${rows.length} PO · total Rp ${rp(rows.reduce((a, r) => a + Number(r.total || 0), 0))}` + (rows.length >= 500 ? ' (500 terbaru)' : '');
+    } else {
+      let q1 = sb.from('v_bill_list').select('*').eq('vendor_id', cur.id), q2 = sb.from('qb_doc').select('txn_id,doc_no,doc_date,due_date,total,status').eq('kind', 'bill').eq('contact_name', cur.name);
+      if (st === 'open') { q1 = q1.eq('status', 'open'); q2 = q2.eq('status', 'open'); } else if (st === 'paid') { q1 = q1.eq('status', 'paid'); q2 = q2.eq('status', 'paid'); }
+      if (d1) { q1 = q1.gte('bill_date', d1); q2 = q2.gte('doc_date', d1); } if (d2) { q1 = q1.lte('bill_date', d2); q2 = q2.lte('doc_date', d2); }
+      const [r1, r2, r3] = await Promise.all([q1.order('bill_date', { ascending: false }).limit(500), q2.order('doc_date', { ascending: false }).limit(500), sb.from('purchase_bill').select('qb_txn_id').eq('vendor_id', cur.id).not('qb_txn_id', 'is', null)]);
+      if (r1.error || r2.error) return toast(errMsg(r1.error || r2.error), 1);
+      const moved = new Set((r3.data || []).map(x => String(x.qb_txn_id)));
+      rows = [...(r1.data || []).map(b => ({ h: '#bill-' + b.id, no: b.bill_no, d: b.bill_date, due: b.due_date, total: b.total, bal: b.balance, status: b.status, qb: b.from_qb })),
+              ...(r2.data || []).filter(b => !moved.has(b.txn_id)).map(b => ({ h: '#qb-' + encodeURIComponent(b.txn_id), no: b.doc_no, d: b.doc_date, due: b.due_date, total: b.total, bal: b.status === 'paid' ? 0 : null, status: b.status, arch: true }))]
+        .sort((a, b) => String(b.d).localeCompare(String(a.d)));
+      $('#ccitb').innerHTML = rows.map(r => { const late = r.status === 'open' && r.due && r.due < today();
+        return `<tr class="click" data-h="${r.h}"><td><b>${esc(r.no || '(tanpa no.)')}</b>${r.arch ? ' <span class="pill p-void">arsip QB</span>' : r.qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.d)}</td><td>${fdate(r.due)}${late ? ' <span class="pill p-late">lewat</span>' : ''}</td><td class="num">${rp(r.total)}</td><td class="num">${r.bal == null ? '-' : rp(r.bal)}</td><td><span class="pill p-${r.status === 'paid' ? 'paid' : r.status === 'void' ? 'void' : 'open'}">${BST[r.status] || r.status}</span></td></tr>`; }).join('') || '<tr><td colspan="6" class="muted">Tidak ada bill</td></tr>';
+      $('#ccicnt').textContent = `${rows.length} bill · total Rp ${rp(rows.filter(r => r.status !== 'void').reduce((a, r) => a + Number(r.total || 0), 0))} · sisa Rp ${rp(rows.reduce((a, r) => a + Number(r.bal || 0), 0))}`;
+    }
+  };
+  const pick = async id => {
+    cur = all.find(c => c.id === id); if (!cur) return; localStorage.setItem('vcSel', id); drawList();
+    const { data: c } = await sb.from('contact').select('id,name,company,address,npwp,phone,email,terms_days').eq('id', id).single();
+    const row = (k, v) => v ? `<div style="display:flex;gap:10px;padding:2px 0"><span class="muted" style="min-width:110px">${k}</span><span style="white-space:pre-line">${esc(v)}</span></div>` : '';
+    $('#ccinfo').innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2 style="margin:0">${esc(c.name)}</h2>
+        <div style="display:flex;gap:6px"><a class="btn" href="#bill-v${id}">Daftar bill</a>${isPay() ? `<a class="btn" href="#bayar-vendor-v${id}">Bayar vendor</a>` : ''}</div></div>
+      <div class="grid2" style="margin-top:8px"><div>${row('Perusahaan', c.company && c.company !== c.name ? c.company : '')}${row('Telepon', c.phone)}${row('Email', c.email)}${row('Termin', c.terms_days != null ? c.terms_days + ' hari' : '')}${row('NPWP', fmtTaxId(c.npwp))}</div>
+        <div>${row('Alamat', c.address && c.address !== c.name ? c.address : '')}
+        <div style="display:flex;gap:10px;padding:2px 0"><span class="muted" style="min-width:110px">Saldo hutang</span><b>Rp ${rp(cur.bal)}</b></div></div></div>`;
+    load();
+  };
+  setMode();
+  $('#cctb').addEventListener('click', e => { const tr = e.target.closest('[data-c]'); if (tr) pick(+tr.dataset.c); });
+  $('#ccw').addEventListener('change', () => { setMode(); load(); });
+  ['ccs', 'ccd', 'ccd1', 'ccd2'].forEach(i => $('#' + i).addEventListener('change', load));
+  $('#ccitb').addEventListener('click', e => { const tr = e.target.closest('[data-h]'); if (tr) location.hash = tr.dataset.h; });
+  $('#ccnew').onclick = () => { window.__preVend = cur?.id; location.hash = $('#ccw').value === 'po' ? '#po-baru' : '#bill-baru'; };
+  const first = selId || +localStorage.getItem('vcSel') || 0;
+  if (first && all.some(c => c.id === first)) { pick(first); setTimeout(() => app.querySelector('#cctb tr.sel')?.scrollIntoView({ block: 'center' }), 50); }
+}
 async function viewPOs() {
-  app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Purchase order</h1>${isBuy() ? '<a class="btn pri" href="#po-baru">+ PO baru</a>' : ''}</div>
+  if (!window.__preSearch && localStorage.getItem('poTab') === 'vend') return viewVendCenter();
+  app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Purchase order</h1>${isBuy() ? '<a class="btn pri" href="#po-baru">+ PO baru</a>' : ''}</div>${poTabs('trx')}
   <div class="bar"><input id="q" placeholder="No. PO / vendor / proyek / barang (mis. ik60n 16a)" style="flex:1"><select id="st"><option value="act">Belum selesai</option><option value="">Semua (+ arsip QB)</option><option value="closed">Selesai</option></select><label>Dari<input id="d1" type="date"></label><label>Sampai<input id="d2" type="date"></label></div>
   <div class="scroll card" style="padding:0"><table><thead id="th"><tr><th data-k="po_no">No. PO</th><th data-k="po_date">Tanggal</th><th data-k="vendor">Vendor</th><th class="num" data-k="total">Total</th><th>Status</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
   const so = { k: 'po_date', dir: -1 };
@@ -934,6 +1025,7 @@ async function viewPOs() {
   if (window.__preSearch) { $('#q').value = window.__preSearch; $('#st').value = ''; window.__preSearch = null; }
   let h; $('#q').addEventListener('input', () => { if ($('#q').value.trim() && ['open', 'act'].includes($('#st').value)) $('#st').value = ''; clearTimeout(h); h = setTimeout(load, 300); }); $('#st').addEventListener('change', load);
   $('#tb').addEventListener('click', e => { const tr = e.target.closest('[data-i]'); if (tr) location.hash = tr.dataset.i[0] === 'q' ? '#qb-' + tr.dataset.i.slice(1) : '#po-' + tr.dataset.i; });
+  bindPoTabs();
   load();
 }
 async function viewBills(vendorId) {
@@ -1014,6 +1106,7 @@ async function viewNewPO(editId) {
   sb.from('v_po_all').select('po_no').order('po_date', { ascending: false }).order('po_no', { ascending: false }).limit(3)
     .then(({ data }) => { if (data?.length) $('#lastpo').textContent = 'Terakhir: ' + data.map(r => r.po_no).join(', '); });
   autocomplete($('#ven'), vendors, x => ({ main: x.name, sub: x.address || '', text: x.name }), () => {});
+  if (window.__preVend) { const pv = (await vendors()).find(x => x.id === window.__preVend); window.__preVend = null; if (pv && !$('#ven').dataset.id) { $('#ven').value = pv.name; $('#ven').dataset.id = pv.id; } }
   $('#newv').onclick = () => vendorDialog(v => { $('#ven').value = v.name; $('#ven').dataset.id = v.id; });
   $('#f').addEventListener('submit', async e => {
     e.preventDefault(); const vid = +$('#ven').dataset.id; if (!vid) return toast('Pilih vendor dari daftar', 1);
@@ -1106,6 +1199,7 @@ async function viewNewBill(poId) {
   $('#newit').onclick = () => itemDialog(it => { fillNewItem(tb, ':scope > tr', add, it, Number(it.purchase_cost) || 0); calc(); });
   const ven = $('#ven');
   autocomplete(ven, vendors, x => ({ main: x.name, sub: x.address || '', text: x.name }), x => { if (x.terms_days != null) $('#terms').value = x.terms_days; });
+  if (window.__preVend) { const pv = (await vendors()).find(x => x.id === window.__preVend); window.__preVend = null; if (pv && !ven.dataset.id) { ven.value = pv.name; ven.dataset.id = pv.id; if (pv.terms_days != null) $('#terms').value = pv.terms_days; } }
   $('#newv').onclick = () => vendorDialog(v => { ven.value = v.name; ven.dataset.id = v.id; });
   if (poId) {
     const [{ data: po }, { data: pl }] = await Promise.all([sb.from('v_po_list').select('*').eq('id', poId).single(),
