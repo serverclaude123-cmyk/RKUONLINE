@@ -640,7 +640,9 @@ async function viewInvoice(id) {
   <label style="flex-direction:row;align-items:center;gap:6px">Format cetak <select id="pfmt"><option value="pt">PT (Faktur Penjualan, A4)</option><option value="toko">Toko (nota, ½ halaman A4)</option></select></label>
   ${exportSel()}
   ${['open', 'paid'].includes(inv.status) && can('sales', 'finance') ? `<a class="btn" href="#inv-edit-${id}">Edit invoice</a>` : ''}
-  ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && can('finance') ? '<button class="danger" id="void">Batalkan invoice</button>' : ''}</div>
+  ${inv.status === 'open' && Number(inv.paid) > 0 && Number(inv.balance) > 0 && can('finance') ? '<button id="wo" title="Sisa kecil karena potongan biaya transfer / selisih → dicatat sebagai biaya admin">Nolkan sisa (biaya admin)</button>' : ''}
+  ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && can('finance') ? '<button class="danger" id="void">Batalkan</button>' : ''}
+  ${['open', 'void'].includes(inv.status) && Number(inv.paid) === 0 && !inv.from_qb && can('finance') ? '<button class="danger" id="del">Hapus</button>' : ''}</div>
   <div class="print-only">${inv.print_format === 'toko' ? tokoHtml(inv, c, lines || []) : fakturHtml(inv, c, lines || [], S)}</div>
   <style id="pgsz">@media print{@page{size:A4 portrait;margin:0}}</style>
   <div class="card no-print">
@@ -689,13 +691,26 @@ async function viewInvoice(id) {
     const { error } = await sb.rpc('void_payment', { p_payment_id: +btn.dataset.p, p_reason: r }); if (error) return toast(errMsg(error), 1);
     toast('Pembayaran dibatalkan — silakan input ulang'); viewInvoice(id); });
   app.querySelectorAll('.tg').forEach(b => b.onclick = () => { const rs = app.querySelectorAll('.cr-' + b.dataset.p), show = rs[0]?.hidden; rs.forEach(r => r.hidden = !show); b.textContent = (show ? '▾' : '▸') + b.textContent.slice(1); });
-  $('#void')?.addEventListener('click', async () => {
-    const box = document.createElement('div'); box.className = 'card no-print'; box.style.marginTop = '12px';
-    box.innerHTML = `<form id="vf" class="bar"><label style="flex:1">Alasan pembatalan<input id="vr" required></label><button class="danger">Batalkan invoice ini</button></form>`;
-    app.prepend(box);
-    $('#vf').addEventListener('submit', async e => { e.preventDefault();
-      const { error } = await sb.rpc('void_invoice', { p_invoice_id: id, p_reason: $('#vr').value.trim() });
-      if (error) return toast(errMsg(error), 1); toast('Invoice dibatalkan'); viewInvoice(id); });
+  $('#void')?.addEventListener('click', () => actionBox(`<div style="flex-basis:100%"><b>Batalkan invoice ${esc(inv.inv_no)}</b> — invoice tetap ada dengan status <b>Batal</b>; jurnal penjualan/PPN/piutang dibalik dan stok kembali.</div>
+      <label style="flex:1">Alasan pembatalan<input name="r" required></label><button class="danger">Batalkan invoice ini</button>`, async box => {
+      const { error } = await sb.rpc('void_invoice', { p_invoice_id: id, p_reason: box.querySelector('[name=r]').value.trim() });
+      if (error) return toast(errMsg(error), 1); toast('Invoice dibatalkan'); viewInvoice(id); }));
+  $('#del')?.addEventListener('click', () => actionBox(`<div style="flex-basis:100%"><b>Hapus invoice ${esc(inv.inv_no)}</b> — invoice <b>hilang dari daftar</b> beserta jurnal &amp; pergerakan stoknya. Nomor invoice tidak dipakai ulang. Isinya tetap disimpan di log penghapusan.</div>
+      <label style="flex:1">Alasan penghapusan<input name="r" required></label><button class="danger">Hapus invoice ini</button>`, async box => {
+      if (!confirm(`Hapus invoice ${inv.inv_no}? Tidak bisa dikembalikan dari aplikasi.`)) return;
+      const { error } = await sb.rpc('delete_invoice', { p_invoice_id: id, p_reason: box.querySelector('[name=r]').value.trim() });
+      if (error) return toast(errMsg(error), 1); toast('Invoice dihapus'); location.hash = '#invoice'; }));
+  $('#wo')?.addEventListener('click', async () => {
+    const { data: accs } = await sb.from('account').select('id,name').in('type', ['Expense', 'OtherExpense']).in('name', ['Bank Service Charges', 'Bank Administration', 'Other Expenses']);
+    actionBox(`<div style="flex-basis:100%"><b>Nolkan sisa invoice ${esc(inv.inv_no)}</b> — sisa Rp ${rp(inv.balance)} dicatat sebagai biaya (piutang berkurang, tidak ada uang masuk).</div>
+      <label>Jumlah (Rp)<input name="a" inputmode="numeric" value="${rp(inv.balance)}" required></label><label>Tanggal<input name="d" type="date" value="${today()}" required></label>
+      <label>Akun biaya<select name="acc">${(accs || []).map(a => `<option value="${a.id}"${a.name === 'Bank Service Charges' ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+      <label style="flex:1">Keterangan<input name="m" value="Biaya admin transfer"></label><button class="pri">Simpan</button>`, async box => {
+      const f = n => box.querySelector(`[name=${n}]`).value, a = num(f('a'));
+      if (!(a > 0) || a > Number(inv.balance) + 0.005) return toast('Jumlah harus > 0 dan tidak melebihi sisa', 1);
+      if (a > 100000 && !confirm(`Rp ${rp(a)} cukup besar untuk biaya admin. Yakin sisa ini memang tidak akan ditagih lagi?`)) return;
+      const { error } = await sb.rpc('writeoff_invoice_balance', { p_invoice_id: id, p_amount: a, p_date: f('d'), p_memo: f('m'), p_acc_id: +f('acc') || null });
+      if (error) return toast(errMsg(error), 1); toast('Sisa invoice dinolkan sebagai biaya admin'); viewInvoice(id); });
   });
 }
 
@@ -912,6 +927,16 @@ async function viewUtang() {
 // ---------- daftar PO / bill ----------
 const PST = { open: 'Menunggu barang', partial: 'Diterima sebagian', closed: 'Selesai', paid: 'Lunas', void: 'Batal' };   // status PO = penerimaan barang
 const BST = { open: 'Belum lunas', partial: 'Belum lunas', paid: 'Lunas', closed: 'Lunas', void: 'Batal' };          // status bill = pembayaran
+// kotak aksi (batal / hapus / biaya admin) di atas halaman
+function actionBox(html, onSubmit) {
+  app.querySelector('#actbox')?.remove();
+  const box = document.createElement('div'); box.id = 'actbox'; box.className = 'card no-print'; box.style.cssText = 'margin-bottom:12px;border:2px solid var(--bad,#c00)';
+  box.innerHTML = `<form class="bar" style="align-items:flex-end;flex-wrap:wrap">${html}<button type="button" class="cx">Tutup</button></form>`;
+  app.prepend(box); box.scrollIntoView({ block: 'start' });
+  $('.cx', box).onclick = () => box.remove();
+  $('form', box).addEventListener('submit', async e => { e.preventDefault(); const b = $('button.danger, button.pri', box); if (b) b.disabled = true; try { await onSubmit(box); } finally { if (b) b.disabled = false; } });
+  return box;
+}
 // status pembayaran PO (dari bill tertaut / cocok otomatis), diisi menyusul ke sel .pay[data-key]
 async function fillPoPay(root) {
   const cells = [...root.querySelectorAll('.pay[data-key]')]; if (!cells.length) return;
@@ -1166,7 +1191,9 @@ async function viewPO(id) {
   app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button>
   ${act && isBuy() ? `<a class="btn pri" href="#bill-baru-po${id}">Barang datang / catat bill</a>` : ''}<button onclick="window.print()">Cetak</button>
   ${['open', 'partial', 'closed'].includes(po.status) && isBuy() && !po.from_qb ? `<a class="btn" href="#po-edit-${id}">Edit PO</a>` : ''}
-  ${act && isBuy() ? '<button id="close">Tutup PO</button>' : ''}</div>
+  ${act && isBuy() ? '<button id="close">Tutup PO</button>' : ''}
+  ${po.status === 'open' && isBuy() && !(bills || []).length ? '<button class="danger" id="povoid">Batalkan PO</button>' : ''}
+  ${['open', 'void'].includes(po.status) && isBuy() && !po.from_qb && !(bills || []).length ? '<button class="danger" id="podel">Hapus PO</button>' : ''}</div>
   <div class="card"><div class="print-only"><b style="font-size:18px">${esc(C.company)}</b></div>
   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
     <div><h1 style="margin:0">PURCHASE ORDER</h1><div style="font-size:18px;font-weight:600">${esc(po.po_no)}</div><span class="pill p-${po.status === 'closed' ? 'paid' : 'open'}">${PST[po.status] || po.status}</span>${po.from_qb ? ' <span class="pill p-void">dari QuickBooks</span>' : ''}</div>
@@ -1181,6 +1208,15 @@ async function viewPO(id) {
   loadPoRelated({ p_po_id: id });
   $('#close')?.addEventListener('click', async () => { if (!confirm('Tutup PO ini? Sisa barang yang belum datang tidak ditunggu lagi.')) return;
     const { error } = await sb.rpc('close_po', { p_po_id: id }); if (error) return toast(errMsg(error), 1); toast('PO ditutup'); viewPO(id); });
+  $('#povoid')?.addEventListener('click', () => actionBox(`<div style="flex-basis:100%"><b>Batalkan PO ${esc(po.po_no)}</b> — PO tetap ada dengan status <b>Batal</b>. Hanya bisa kalau belum ada barang diterima / bill.</div>
+      <label style="flex:1">Alasan pembatalan<input name="r" required></label><button class="danger">Batalkan PO ini</button>`, async box => {
+      const { error } = await sb.rpc('void_po', { p_po_id: id, p_reason: box.querySelector('[name=r]').value.trim() });
+      if (error) return toast(errMsg(error), 1); toast('PO dibatalkan'); viewPO(id); }));
+  $('#podel')?.addEventListener('click', () => actionBox(`<div style="flex-basis:100%"><b>Hapus PO ${esc(po.po_no)}</b> — PO <b>hilang dari daftar</b>. Nomor tidak dipakai ulang; isinya disimpan di log penghapusan.</div>
+      <label style="flex:1">Alasan penghapusan<input name="r" required></label><button class="danger">Hapus PO ini</button>`, async box => {
+      if (!confirm(`Hapus PO ${po.po_no}? Tidak bisa dikembalikan dari aplikasi.`)) return;
+      const { error } = await sb.rpc('delete_po', { p_po_id: id, p_reason: box.querySelector('[name=r]').value.trim() });
+      if (error) return toast(errMsg(error), 1); toast('PO dihapus'); location.hash = '#po'; }));
 }
 
 // ---------- bill vendor baru (barang masuk stok) ----------
