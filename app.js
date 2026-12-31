@@ -660,8 +660,9 @@ async function viewInvoice(id) {
   ${exportSel()}
   ${['open', 'paid'].includes(inv.status) && can('sales', 'finance') ? `<a class="btn" href="#inv-edit-${id}">Edit invoice</a>` : ''}
   ${inv.status === 'open' && Number(inv.paid) > 0 && Number(inv.balance) > 0 && (can('finance') || me?.can_wo) ? '<button id="wo" title="Sisa kecil karena potongan biaya transfer / selisih → dicatat sebagai biaya admin">Nolkan sisa (biaya admin)</button>' : ''}
-  ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && can('finance') ? '<button class="danger" id="void">Batalkan</button>' : ''}
-  ${['open', 'void'].includes(inv.status) && Number(inv.paid) === 0 && !inv.from_qb && can('finance') ? '<button class="danger" id="del">Hapus</button>' : ''}</div>
+  ${inv.status === 'open' && Number(inv.paid) === 0 && can('finance') ? '<button class="danger" id="void">Batalkan</button>' : ''}
+  ${['open', 'void'].includes(inv.status) && Number(inv.paid) === 0 && can('finance') ? '<button class="danger" id="del">Hapus</button>' : ''}
+  ${inv.status !== 'void' && Number(inv.paid) !== 0 && can('finance') ? '<span class="muted" style="font-size:12px" title="Batalkan pembayaran / biaya admin di bawah dulu">Batal/Hapus: batalkan pembayarannya dulu</span>' : ''}</div>
   <div class="print-only">${inv.print_format === 'toko' ? tokoHtml(inv, c, lines || []) : fakturHtml(inv, c, lines || [], S)}</div>
   <style id="pgsz">@media print{@page{size:A4 portrait;margin:0}}</style>
   <div class="card no-print">
@@ -714,11 +715,11 @@ async function viewInvoice(id) {
     const { error } = await sb.rpc('void_payment', { p_payment_id: +btn.dataset.p, p_reason: r }); if (error) return toast(errMsg(error), 1);
     toast('Pembayaran dibatalkan — silakan input ulang'); viewInvoice(id); });
   app.querySelectorAll('.tg').forEach(b => b.onclick = () => { const rs = app.querySelectorAll('.cr-' + b.dataset.p), show = rs[0]?.hidden; rs.forEach(r => r.hidden = !show); b.textContent = (show ? '▾' : '▸') + b.textContent.slice(1); });
-  $('#void')?.addEventListener('click', () => actionBox(`<div style="flex-basis:100%"><b>Batalkan invoice ${esc(inv.inv_no)}</b> — invoice tetap ada dengan status <b>Batal</b>; jurnal penjualan/PPN/piutang dibalik dan stok kembali.</div>
+  $('#void')?.addEventListener('click', () => actionBox(`<div style="flex-basis:100%"><b>Batalkan invoice ${esc(inv.inv_no)}</b> — invoice tetap ada dengan status <b>Batal</b>; ${inv.from_qb ? 'piutang saldo awal dari QB dibalik (jurnal ke <i>Opening Bal Equity</i>), koreksi edit & perakitan dibatalkan.' : 'jurnal penjualan/PPN/piutang dibalik dan stok kembali.'}</div>
       <label style="flex:1">Alasan pembatalan<input name="r" required></label><button class="danger">Batalkan invoice ini</button>`, async box => {
       const { error } = await sb.rpc('void_invoice', { p_invoice_id: id, p_reason: box.querySelector('[name=r]').value.trim() });
       if (error) return toast(errMsg(error), 1); toast('Invoice dibatalkan'); viewInvoice(id); }));
-  $('#del')?.addEventListener('click', () => actionBox(`<div style="flex-basis:100%"><b>Hapus invoice ${esc(inv.inv_no)}</b> — invoice <b>hilang dari daftar</b> beserta jurnal &amp; pergerakan stoknya. Nomor invoice tidak dipakai ulang. Isinya tetap disimpan di log penghapusan.</div>
+  $('#del')?.addEventListener('click', () => actionBox(`<div style="flex-basis:100%"><b>Hapus invoice ${esc(inv.inv_no)}</b> — invoice <b>hilang dari daftar</b> beserta jurnal &amp; pergerakan stoknya${inv.from_qb && inv.status !== 'void' ? ' (piutang saldo awal QB dibalik ke <i>Opening Bal Equity</i>)' : ''}. Nomor invoice tidak dipakai ulang. Isinya tetap disimpan di log penghapusan.</div>
       <label style="flex:1">Alasan penghapusan<input name="r" required></label><button class="danger">Hapus invoice ini</button>`, async box => {
       if (!confirm(`Hapus invoice ${inv.inv_no}? Tidak bisa dikembalikan dari aplikasi.`)) return;
       const { error } = await sb.rpc('delete_invoice', { p_invoice_id: id, p_reason: box.querySelector('[name=r]').value.trim() });
@@ -1430,7 +1431,7 @@ async function viewQbDoc(txnId) {
   let autoClosed = false;
   if (d.kind === 'po' && d.status === 'open') { const { data: fb } = await sb.rpc('archive_po_fully_billed', { p_txn: txnId }); if (fb === true) { d.status = 'closed'; autoClosed = true; } }
   const TITLE = { invoice: 'INVOICE', po: 'PURCHASE ORDER', bill: 'BILL VENDOR', adj: 'PENYESUAIAN STOK' };
-  const st = inv || d.kind === 'bill' ? { paid: 'Lunas', open: 'Belum lunas' } : { closed: 'Selesai', open: 'Menunggu barang' };
+  const st = inv || d.kind === 'bill' ? { paid: 'Lunas', open: 'Belum lunas', void: 'Batal' } : { closed: 'Selesai', open: 'Menunggu barang' };
   const canEd = (inv && can('sales', 'finance')) || (d.kind === 'po' && can('purchasing', 'finance'));
   const aDn = inv && (d.with_ppn || (lines || []).some(l => isPpnSku(l.sku)));
   // invoice arsip: cetak & export memakai format faktur yang sama dengan invoice biasa
@@ -1447,13 +1448,13 @@ async function viewQbDoc(txnId) {
     const fmt = localStorage.getItem('arsipFmt') === 'toko' ? 'toko' : 'pt';
     P = { pi, pl, c, S, html: fmt === 'toko' ? tokoHtml(pi, c, pl) : fakturHtml(pi, c, pl, S), fmt };
   }
-  app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button><button onclick="window.print()">Cetak</button>${canEd ? '<button id="qed">✎ Edit dokumen arsip</button>' : ''}
+  app.innerHTML = `<div class="bar no-print"><button onclick="history.back()">← Kembali</button><button onclick="window.print()">Cetak</button>${canEd && d.status !== 'void' ? '<button id="qed">✎ Edit dokumen arsip</button>' : ''}${inv && can('finance') ? `${d.status !== 'void' ? '<button class="danger" id="qvoid">Batalkan</button>' : ''}<button class="danger" id="qdel">Hapus</button>` : ''}
   ${inv ? `<label style="flex-direction:row;align-items:center;gap:6px">Format cetak <select id="pfmt"><option value="pt">PT (Faktur Penjualan, A4)</option><option value="toko">Toko (nota, ½ halaman A4)</option></select></label>${exportSel()}` : ''}</div>
   ${inv ? `<div class="print-only">${P.html}</div><style id="pgsz">@media print{@page{size:A4 portrait;margin:0}}</style>` : ''}
   ${d.edited_at ? `<p class="muted no-print">Sudah diedit ${d.edit_count}× (terakhir ${new Date(d.edited_at).toLocaleString('id-ID')}). Versi asli QuickBooks tetap tersimpan.</p>` : ''}
   <div class="card${inv ? ' no-print' : ''}"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px">
     <div><h1 style="margin:0">${TITLE[d.kind] || d.kind}</h1><div style="font-size:18px;font-weight:600">${esc(d.doc_no || '(tanpa no.)')}</div>
-    <span class="pill p-${d.status === 'open' ? 'open' : 'paid'}">${st[d.status] || d.status}</span> <span class="pill p-void">arsip QuickBooks</span>${autoClosed ? '<div class="muted" style="font-size:12px;margin-top:4px">Di QB PO ini masih terbuka, tapi semua barangnya sudah dibill vendor → dianggap selesai.</div>' : ''}</div>
+    <span class="pill p-${d.status === 'open' ? 'open' : d.status === 'void' ? 'void' : 'paid'}">${st[d.status] || d.status}</span> <span class="pill p-void">arsip QuickBooks</span>${autoClosed ? '<div class="muted" style="font-size:12px;margin-top:4px">Di QB PO ini masih terbuka, tapi semua barangnya sudah dibill vendor → dianggap selesai.</div>' : ''}</div>
     <div><div class="muted">${inv ? 'Customer' : 'Vendor'}</div><b>${esc(d.contact_name || '')}</b></div>
     <div><div>Tanggal: <b>${fdate(d.doc_date)}</b></div>${d.due_date ? `<div>${inv ? 'Jatuh tempo' : 'Dikirim'}: <b>${fdate(d.due_date)}</b></div>` : ''}${d.ref2 ? `<div>PO: <b>${esc(d.ref2)}</b></div>` : ''}${d.project_name ? `<div>Proyek: <b>${esc(d.project_name)}</b></div>` : ''}${d.sales_name ? `<div>Sales: <b>${esc(d.sales_name)}</b></div>` : ''}${d.shipper ? `<div>Pengirim: <b>${esc(d.shipper)}</b></div>` : ''}${d.terms_text ? `<div>Syarat: <b>${esc(d.terms_text)}</b></div>` : ''}</div></div>
   <div class="scroll" style="margin-top:16px"><table><thead><tr><th>#</th><th>Item</th><th>Deskripsi</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Jumlah</th>${aDn ? '<th class="num no-print" title="Jumlah × 11/12, tidak dicetak">DPP Nilai Lain</th>' : ''}</tr></thead><tbody>
@@ -1464,6 +1465,12 @@ async function viewQbDoc(txnId) {
   <div class="tot" style="margin-top:12px">${inv ? qbTotRows(d, lines || []) : `<div class="g"><span>Total</span><span class="num">Rp ${rp(d.total)}</span></div>`}${inv && Number(d.balance) ? `<div><b>Sisa</b><b class="num">Rp ${rp(d.balance)}</b></div>` : ''}</div>
   ${d.memo ? `<p class="muted">Catatan: ${esc(d.memo)}</p>` : ''}
   <p class="muted no-print" style="font-size:13px">Dokumen lama dari QuickBooks. Mengedit dokumen ini hanya mengubah isi dokumen (untuk cetak ulang / arsip) — tidak mengubah saldo piutang, hutang, stok, atau laporan keuangan.</p></div>`;
+  const qbox = (verb, fn, done) => actionBox(`<div style="flex-basis:100%"><b>${verb} invoice arsip ${esc(d.doc_no || '')}</b> — ${verb === 'Batalkan' ? 'status jadi <b>Batal</b>, sisa tagihan 0' : 'dokumen <b>hilang dari daftar</b> (isinya disimpan di log penghapusan)'}. Hanya dokumen arsip: <b>pembukuan, piutang & stok tidak berubah</b> (tetap mengikuti QuickBooks).</div>
+      <label style="flex:1">Alasan<input name="r" required></label><button class="danger">${verb} invoice ini</button>`, async box => {
+      if (verb === 'Hapus' && !confirm(`Hapus invoice arsip ${d.doc_no || ''}? Tidak bisa dikembalikan dari aplikasi.`)) return;
+      const { error } = await sb.rpc(fn, { p_txn_id: d.txn_id, p_reason: box.querySelector('[name=r]').value.trim() }); if (error) return toast(errMsg(error), 1); done(); });
+  $('#qvoid')?.addEventListener('click', () => qbox('Batalkan', 'void_qb_archive_invoice', () => { toast('Invoice arsip dibatalkan'); viewQbDoc(txnId); }));
+  $('#qdel')?.addEventListener('click', () => qbox('Hapus', 'delete_qb_archive_invoice', () => { toast('Invoice arsip dihapus'); location.hash = '#invoice'; }));
   $('#qed')?.addEventListener('click', () => inv ? (location.hash = '#qb-edit-' + encodeURIComponent(d.txn_id)) : qbDocEdit(d, lines || []));
   if (d.kind === 'po') { app.insertAdjacentHTML('beforeend', '<div id="porel" class="no-print"></div>'); loadPoRelated({ p_txn: d.txn_id }); }
   if (inv) {
