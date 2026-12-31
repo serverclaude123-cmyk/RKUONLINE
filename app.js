@@ -641,7 +641,7 @@ async function viewInvoice(id) {
   <label style="flex-direction:row;align-items:center;gap:6px">Format cetak <select id="pfmt"><option value="pt">PT (Faktur Penjualan, A4)</option><option value="toko">Toko (nota, ½ halaman A4)</option></select></label>
   ${exportSel()}
   ${['open', 'paid'].includes(inv.status) && can('sales', 'finance') ? `<a class="btn" href="#inv-edit-${id}">Edit invoice</a>` : ''}
-  ${inv.status === 'open' && Number(inv.paid) > 0 && Number(inv.balance) > 0 && can('finance') ? '<button id="wo" title="Sisa kecil karena potongan biaya transfer / selisih → dicatat sebagai biaya admin">Nolkan sisa (biaya admin)</button>' : ''}
+  ${inv.status === 'open' && Number(inv.paid) > 0 && Number(inv.balance) > 0 && (can('finance') || me?.can_wo) ? '<button id="wo" title="Sisa kecil karena potongan biaya transfer / selisih → dicatat sebagai biaya admin">Nolkan sisa (biaya admin)</button>' : ''}
   ${inv.status === 'open' && Number(inv.paid) === 0 && !inv.from_qb && can('finance') ? '<button class="danger" id="void">Batalkan</button>' : ''}
   ${['open', 'void'].includes(inv.status) && Number(inv.paid) === 0 && !inv.from_qb && can('finance') ? '<button class="danger" id="del">Hapus</button>' : ''}</div>
   <div class="print-only">${inv.print_format === 'toko' ? tokoHtml(inv, c, lines || []) : fakturHtml(inv, c, lines || [], S)}</div>
@@ -2298,6 +2298,7 @@ async function boot() {
   const { data } = await sb.from('app_user').select('username,full_name,role,extra_roles').eq('auth_id', session.user.id).maybeSingle();
   if (!data) { app.innerHTML = `<div class="login card"><h1>Akses belum aktif</h1><p>Akun ${esc(session.user.email)} belum terdaftar sebagai user pembukuan. Hubungi admin.</p><button id="lo">Keluar</button></div>`; $('#lo').onclick = async () => { await sb.auth.signOut(); boot(); }; return; }
   me = data; $('#nav').hidden = false;
+  sb.rpc('can_writeoff').then(r => { me.can_wo = !!r.data; }, () => {});
   $('#who').innerHTML = `${esc(me.full_name || me.username)} · ${esc([me.role, ...(me.extra_roles || [])].join(' + '))} <a href="#password">ganti password</a> <button id="lo" style="min-height:34px;padding:4px 10px">Keluar</button>`;
   $('#lo').onclick = async () => { await sb.auth.signOut(); me = null; cache = {}; viewLogin(); };
   route();
