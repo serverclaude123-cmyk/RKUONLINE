@@ -912,6 +912,17 @@ async function viewUtang() {
 // ---------- daftar PO / bill ----------
 const PST = { open: 'Menunggu barang', partial: 'Diterima sebagian', closed: 'Selesai', paid: 'Lunas', void: 'Batal' };   // status PO = penerimaan barang
 const BST = { open: 'Belum lunas', partial: 'Belum lunas', paid: 'Lunas', closed: 'Lunas', void: 'Batal' };          // status bill = pembayaran
+// status pembayaran PO (dari bill tertaut / cocok otomatis), diisi menyusul ke sel .pay[data-key]
+async function fillPoPay(root) {
+  const cells = [...root.querySelectorAll('.pay[data-key]')]; if (!cells.length) return;
+  const { data, error } = await sb.rpc('po_pay_status', { p_keys: cells.map(c => c.dataset.key) });
+  if (error) { cells.forEach(c => c.textContent = '?'); return; }
+  const m = new Map((Array.isArray(data) ? data : []).map(r => [r.key, r]));
+  cells.forEach(c => { const r = m.get(c.dataset.key); if (!r) { c.textContent = ''; return; } const sisa = Number(r.bill_total) - Number(r.paid);
+    c.innerHTML = r.status === 'paid' ? '<span class="pill p-paid">Lunas</span>'
+      : r.status === 'nobill' ? '<span class="muted" style="font-size:12px">Belum ada bill</span>'
+      : `<span class="pill p-open" title="Bill Rp ${rp(r.bill_total)} · dibayar Rp ${rp(r.paid)}">Belum lunas</span><br><small class="muted">sisa ${rp(sisa)}</small>`; });
+}
 // ---------------- PO: tab Vendor (seperti Vendor Center QB) & Transaksi ----------------
 const poTabs = t => `<div class="tabs no-print"><button type="button" data-tab="vend" class="${t === 'vend' ? 'on' : ''}">Vendor</button><button type="button" data-tab="trx" class="${t === 'trx' ? 'on' : ''}">Transaksi</button></div>`;
 const bindPoTabs = () => app.querySelectorAll('.tabs [data-tab]').forEach(b => b.onclick = () => { localStorage.setItem('poTab', b.dataset.tab); location.hash === '#po' ? viewPOs() : (location.hash = '#po'); });
@@ -955,7 +966,7 @@ async function viewVendCenter(selId) {
     if (v === 'd90') return [addDays(today(), -90), null]; if (v === 'rg') return [$('#ccd1').value || null, $('#ccd2').value || null]; return [null, null]; };
   const setMode = () => { const po = $('#ccw').value === 'po';
     $('#ccs').innerHTML = po ? '<option value="">Semua</option><option value="act">Menunggu barang</option><option value="closed">Selesai</option>' : '<option value="">Semua</option><option value="open">Belum lunas</option><option value="paid">Lunas</option>';
-    $('#ccith').innerHTML = po ? '<tr><th>No. PO</th><th>Tanggal</th><th>Proyek</th><th class="num">Total</th><th>Status</th></tr>' : '<tr><th>No. bill</th><th>Tanggal</th><th>Jatuh tempo</th><th class="num">Total</th><th class="num">Sisa</th><th>Status</th></tr>';
+    $('#ccith').innerHTML = po ? '<tr><th>No. PO</th><th>Tanggal</th><th>Proyek</th><th class="num">Total</th><th>Barang</th><th>Pembayaran</th></tr>' : '<tr><th>No. bill</th><th>Tanggal</th><th>Jatuh tempo</th><th class="num">Total</th><th class="num">Sisa</th><th>Status</th></tr>';
     $('#ccnew').textContent = po ? '+ PO baru' : '+ Bill vendor'; $('#ccnew').hidden = !isBuy(); };
   const load = async () => {
     if (!cur) return; const [d1, d2] = dateRange(), st = $('#ccs').value, nm = cur.name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -965,7 +976,8 @@ async function viewVendCenter(selId) {
       if (d1) q = q.gte('po_date', d1); if (d2) q = q.lte('po_date', d2);
       const { data, error } = await q.order('po_date', { ascending: false }).order('po_no', { ascending: false }).limit(500); if (error) return toast(errMsg(error), 1);
       rows = data;
-      $('#ccitb').innerHTML = rows.map(r => `<tr class="click" data-h="${r.archive ? '#qb-' + esc(r.key.slice(1)) : '#po-' + r.id}"><td><b>${esc(r.po_no || '(tanpa no.)')}</b>${r.archive ? ' <span class="pill p-void">arsip QB</span>' : ''}</td><td>${fdate(r.po_date)}</td><td>${esc(r.project_name || '')}</td><td class="num">${rp(r.total)}</td><td><span class="pill p-${r.status === 'closed' ? 'paid' : 'open'}">${PST[r.status] || r.status}</span></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Tidak ada PO</td></tr>';
+      $('#ccitb').innerHTML = rows.map(r => `<tr class="click" data-h="${r.archive ? '#qb-' + esc(r.key.slice(1)) : '#po-' + r.id}"><td><b>${esc(r.po_no || '(tanpa no.)')}</b>${r.archive ? ' <span class="pill p-void">arsip QB</span>' : ''}</td><td>${fdate(r.po_date)}</td><td>${esc(r.project_name || '')}</td><td class="num">${rp(r.total)}</td><td><span class="pill p-${r.status === 'closed' ? 'paid' : 'open'}">${PST[r.status] || r.status}</span></td><td class="pay" data-key="${esc(r.key)}"><span class="muted">…</span></td></tr>`).join('') || '<tr><td colspan="6" class="muted">Tidak ada PO</td></tr>';
+      fillPoPay($('#ccitb'));
       $('#ccicnt').textContent = `${rows.length} PO · total Rp ${rp(rows.reduce((a, r) => a + Number(r.total || 0), 0))}` + (rows.length >= 500 ? ' (500 terbaru)' : '');
     } else {
       let q1 = sb.from('v_bill_list').select('*').eq('vendor_id', cur.id), q2 = sb.from('qb_doc').select('txn_id,doc_no,doc_date,due_date,total,status').eq('kind', 'bill').eq('contact_name', cur.name);
@@ -1006,7 +1018,7 @@ async function viewPOs() {
   if (!window.__preSearch && localStorage.getItem('poTab') === 'vend') return viewVendCenter();
   app.innerHTML = `<div class="bar"><h1 style="margin:0;flex:1">Purchase order</h1>${isBuy() ? '<a class="btn pri" href="#po-baru">+ PO baru</a>' : ''}</div>${poTabs('trx')}
   <div class="bar"><input id="q" placeholder="No. PO / vendor / proyek / barang (mis. ik60n 16a)" style="flex:1"><select id="st"><option value="act">Belum selesai</option><option value="">Semua (+ arsip QB)</option><option value="closed">Selesai</option></select><label>Dari<input id="d1" type="date"></label><label>Sampai<input id="d2" type="date"></label></div>
-  <div class="scroll card" style="padding:0"><table><thead id="th"><tr><th data-k="po_no">No. PO</th><th data-k="po_date">Tanggal</th><th data-k="vendor">Vendor</th><th class="num" data-k="total">Total</th><th>Status</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
+  <div class="scroll card" style="padding:0"><table><thead id="th"><tr><th data-k="po_no">No. PO</th><th data-k="po_date">Tanggal</th><th data-k="vendor">Vendor</th><th class="num" data-k="total">Total</th><th>Barang</th><th>Pembayaran</th></tr></thead><tbody id="tb"></tbody></table></div><p class="muted" id="cnt"></p>`;
   const so = { k: 'po_date', dir: -1 };
   const load = async () => {
     let q = sb.from('v_po_all').select('*').order(so.k, { ascending: so.dir > 0, nullsFirst: false });
@@ -1018,7 +1030,8 @@ async function viewPOs() {
     for (const w of $('#q').value.replace(/[,()%*]/g, ' ').trim().split(/\s+/).filter(Boolean))
       q = q.or(['po_no', 'vendor', 'project_name', 'lines_text'].map(c => `${c}.ilike.%${w}%`).join(','));
     const { data, error } = await q; if (error) return toast(errMsg(error), 1);
-    $('#tb').innerHTML = data.map(r => `<tr class="click" data-i="${r.archive ? 'q' + esc(r.key.slice(1)) : r.id}"><td>${esc(r.po_no || '(tanpa no.)')}${r.archive ? ' <span class="pill p-void">arsip QB</span>' : r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.po_date)}</td><td>${esc(r.vendor)}${r.project_name ? `<br><small class="muted">${esc(r.project_name)}</small>` : ''}</td><td class="num">${rp(r.total)}</td><td><span class="pill p-${r.status === 'closed' ? 'paid' : 'open'}">${PST[r.status] || r.status}</span></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Tidak ada PO</td></tr>';
+    $('#tb').innerHTML = data.map(r => `<tr class="click" data-i="${r.archive ? 'q' + esc(r.key.slice(1)) : r.id}"><td>${esc(r.po_no || '(tanpa no.)')}${r.archive ? ' <span class="pill p-void">arsip QB</span>' : r.from_qb ? ' <span class="pill p-void">QB</span>' : ''}</td><td>${fdate(r.po_date)}</td><td>${esc(r.vendor)}${r.project_name ? `<br><small class="muted">${esc(r.project_name)}</small>` : ''}</td><td class="num">${rp(r.total)}</td><td><span class="pill p-${r.status === 'closed' ? 'paid' : 'open'}">${PST[r.status] || r.status}</span></td><td class="pay" data-key="${esc(r.key)}"><span class="muted">…</span></td></tr>`).join('') || '<tr><td colspan="6" class="muted">Tidak ada PO</td></tr>';
+    fillPoPay($('#tb'));
     $('#cnt').textContent = data.length >= 200 ? '200 baris pertama sesuai urutan — persempit tanggal/pencarian' : `${data.length} PO · total Rp ${rp(data.reduce((x, r) => x + Number(r.total || 0), 0))}`;
   };
   serverSort($('#th'), so, load); ['d1', 'd2'].forEach(i => $('#' + i).addEventListener('change', load));
