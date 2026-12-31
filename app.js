@@ -1132,6 +1132,9 @@ function purchaseLines(tb, calc) {
   };
 }
 const readLines = tb => [...tb.rows].map(r => ({ item_id: $('.it', r).dataset.id ? +$('.it', r).dataset.id : null, description: $('.ds', r).value.trim(), qty: num($('.q', r).value.replace('.', ',')), price: num($('.p', r).value), uom: $('.um', r)?.value || null, po_line_id: r.dataset.pol ? +r.dataset.pol : null })).filter(l => l.item_id || l.description);
+// total PO: baris tidak dibulatkan (2 desimal); subtotal, PPN & total dibulatkan ke rupiah seperti invoice
+const poTotRows = (sub, ppn) => { const T = invTotals(sub, sub, 0, ppn);
+  return `<div><span>Subtotal</span><span class="num">${rp(T.hj)}</span></div>${ppn ? `<div class="no-print"><span>DPP Nilai Lain 11/12</span><span class="num">${rp(T.dpp)}</span></div>` : ''}<div><span>PPN 11%</span><span class="num">${rp(T.ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(T.total)}</span></div>`; };
 const sumLines = tb => [...tb.rows].reduce((s, r) => { const a = r2(num($('.q', r).value.replace('.', ',')) * num($('.p', r).value)); $('.am', r).textContent = rp(a); return s + a; }, 0);
 
 // ---------- PO baru ----------
@@ -1149,8 +1152,7 @@ async function viewNewPO(editId) {
   <div class="grid2"><label><span><input type="checkbox" id="ppn" checked style="min-height:auto"> Harga belum termasuk PPN 11%</span></label><div class="tot" id="tot"></div></div>
   <p class="right"><button class="pri" id="save">Simpan PO</button></p></form><div id="dlg"></div>`;
   const tb = $('#ln');
-  const calc = () => { const s = sumLines(tb), p = $('#ppn').checked ? r2(s * 0.11) : 0;
-    $('#tot').innerHTML = `<div><span>Subtotal</span><span class="num">${rp(s)}</span></div><div><span>PPN 11%</span><span class="num">${rp(p)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(s + p)}</span></div>`; };
+  const calc = () => { $('#tot').innerHTML = poTotRows(sumLines(tb), $('#ppn').checked); };
   const add = purchaseLines(tb, calc);
   if (editId) {
     const [{ data: po, error }, { data: pl }] = await Promise.all([sb.from('v_po_list').select('*').eq('id', editId).single(),
@@ -1229,7 +1231,7 @@ async function viewPO(id) {
   <div class="scroll" style="margin-top:16px"><table><thead><tr><th>#</th><th>Item</th><th>Deskripsi</th><th class="num">Qty</th><th class="num no-print">Diterima</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody>
   ${(lines || []).map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.item?.sku || '')}</td><td>${esc(l.description)}</td><td class="num">${Number(l.qty).toLocaleString('id-ID')} ${esc(uomOf(l))}</td><td class="num no-print">${Number(l.qty_received).toLocaleString('id-ID')}</td><td class="num">${rp(l.price)}</td><td class="num">${rp(l.qty * l.price)}</td></tr>`).join('')}
   </tbody></table></div>
-  <div class="tot" style="margin-top:12px"><div><span>Subtotal</span><span class="num">${rp(sub)}</span></div><div><span>PPN 11%</span><span class="num">${rp(ppn)}</span></div><div class="g"><span>Total</span><span class="num">Rp ${rp(sub + ppn)}</span></div></div>
+  <div class="tot" style="margin-top:12px">${poTotRows(sub, po.with_ppn)}</div>
   ${po.memo ? `<p class="muted">Catatan: ${esc(po.memo)}</p>` : ''}
   </div><div id="porel" class="no-print"></div>`;
   loadPoRelated({ p_po_id: id });
